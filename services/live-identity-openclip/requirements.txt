@@ -13,3 +13,6 @@ timm>=1.0.0
 pytest>=8.0.0
 onnx>=1.15.0
 onnxruntime>=1.17.0
+# Optional LANG_SCRIPT_OCR_V5. Bundled detector is ch_PP-OCRv3_det.
+# Docker installs this --no-deps so opencv-python-headless is not replaced.
+rapidocr-onnxruntime==1.2.3
