@@ -44,12 +44,18 @@ RUN apt-get update \
 COPY requirements.txt /app/requirements.txt
 
 # Install CPU torch first so the requirements pin does not pull a CUDA wheel.
-# Drop pytest/onnx* — they are for local tests and scripts/export_onnx.py only.
+# Drop pytest and the onnx exporter (scripts/export_onnx.py only).
+# Keep CPU onnxruntime for the optional LANG_SCRIPT_OCR_V5 path. Install
+# rapidocr-onnxruntime 1.2.3 without deps so it does not replace
+# opencv-python-headless with the GUI opencv wheel. Its detector is the
+# bundled ch_PP-OCRv3_det. The PP-OCRv5 rec onnx is NOT in this image.
 # Purge the C++ toolchain after hnswlib builds so the runtime image stays leaner.
 RUN pip install --index-url https://download.pytorch.org/whl/cpu \
       torch torchvision \
- && grep -vE '^(pytest|onnx($|>=|==)|onnxruntime)' /app/requirements.txt > /tmp/req-runtime.txt \
+ && grep -vE '^(pytest|onnx($|>=|==)|rapidocr-onnxruntime)' /app/requirements.txt > /tmp/req-runtime.txt \
  && pip install -r /tmp/req-runtime.txt \
+ && pip install --no-deps 'rapidocr-onnxruntime==1.2.3' \
+ && pip install 'pyclipper>=1.2.1' 'Shapely>=1.7.1' 'PyYAML' 'six>=1.15.0' \
  && apt-get update \
  && apt-get purge -y --auto-remove build-essential python3-dev \
  && rm -rf /var/lib/apt/lists/* /root/.cache /tmp/req-runtime.txt
@@ -59,6 +65,8 @@ COPY --chown=app:app \
      serve.py \
      fusion_score.py \
      lang_router.py \
+     script_ocr_logic.py \
+     script_ocr_v5.py \
      orb_rerank.py \
      printing_rerank.py \
      trained_dinov2.py \

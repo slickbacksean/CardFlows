@@ -14,6 +14,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from script_ocr_logic import (  # noqa: E402
+    has_kana,
+    is_hanzi,
+    is_kana,
+    router_text_from_boxes,
+)
+from script_ocr_v5 import (  # noqa: E402
+    ocr_text_for_match,
+    recognize_boxes,
+    resolve_v5_files,
+    script_ocr_v5_enabled,
+)
 from lang_router import (  # noqa: E402
     ALL_REASONS,
     HANZI_JA_MARGIN,
@@ -389,6 +401,146 @@ class CatalogRegistryTests(unittest.TestCase):
         self.assertEqual(out["tcgdexId"], "ja-1")
 
 
+class ScriptOcrLogicTests(unittest.TestCase):
+    def test_kana_ranges_match_the_router(self):
+        from lang_router import _is_hanzi, _is_kana
+
+        for ch in ("ピ", "ぴ", "ﾋ", "ー", "・", "米", "电"):
+            self.assertEqual(_is_kana(ch), is_kana(ch), ch)
+            self.assertEqual(_is_hanzi(ch), is_hanzi(ch), ch)
+        self.assertFalse(is_kana("・"))
+        self.assertTrue(is_hanzi("米"))
+
+    def test_one_char_false_hits_dropped_and_real_kana_routes_ja(self):
+        false_hits = [
+            {"text": "米", "score": 0.99},
+            {"text": "本", "score": 0.95},
+            {"text": "水", "score": 0.91},
+            {"t": "ナ", "s": 0.99},
+            {"text": "ナッシー", "score": 0.29},
+        ]
+        self.assertFalse(has_kana(false_hits))
+        strong_en = {"en": 0.9, "ja": 0.1, "zh": 0.1}
+        for word in ("ナッシー", "ミュウツー", "にげる"):
+            boxes = [*false_hits, {"text": word, "score": 0.9}]
+            self.assertTrue(has_kana(boxes), word)
+            text = router_text_from_boxes("Exeggutor", boxes)
+            self.assertIn(word, text)
+            lang, reason = route_card_language(text, strong_en, enabled=True)
+            self.assertEqual((lang, reason), ("ja", REASON_CONTAINS_KANA), word)
+
+    def test_without_kana_v2_latin_and_hanzi_unchanged(self):
+        noise = [
+            {"text": "米", "score": 0.99},
+            {"text": "本", "score": 0.99},
+            {"text": "水", "score": 0.99},
+            {"text": "本水", "score": 0.2},
+        ]
+        latin_scores = {"en": 0.10, "ja": 0.90, "zh": 0.10}
+        hanzi_scores = {"en": 0.10, "ja": 0.50, "zh": 0.48}
+        for client, scores in (("Pikachu", latin_scores), ("皮卡丘", hanzi_scores)):
+            merged = router_text_from_boxes(client, noise)
+            self.assertEqual(merged, client)
+            self.assertEqual(
+                route_card_language(merged, scores, enabled=True),
+                route_card_language(client, scores, enabled=True),
+            )
+
+    def test_script_flag_off_keeps_payload_and_skips_ocr(self):
+        payload = _payload("base1-58", 0.42)
+        calls: list[int] = []
+
+        def recognize(_image):
+            calls.append(1)
+            return [{"text": "ナッシー", "score": 0.99}]
+
+        for env in (
+            {},
+            {"LANG_SCRIPT_OCR_V5": "1"},
+            {"LANG_ROUTER_V2": "0", "LANG_SCRIPT_OCR_V5": "1"},
+            {"LANG_ROUTER_V2": "1", "LANG_SCRIPT_OCR_V5": "0"},
+        ):
+            with self.subTest(env=env):
+                calls.clear()
+                text = ocr_text_for_match("Pikachu", object(), env=env, recognize=recognize)
+                self.assertEqual(text, "Pikachu")
+                self.assertEqual(calls, [])
+                if not lang_router_v2_enabled(env):
+                    continue
+                routed = apply_language_route(
+                    payload,
+                    text,
+                    scores={"en": 0.42},
+                    registry=registry_from_env({}),
+                    enabled=True,
+                    env=env,
+                )
+                self.assertIs(routed, payload)
+
+        both = {"LANG_ROUTER_V2": "1", "LANG_SCRIPT_OCR_V5": "1"}
+        text = ocr_text_for_match("Pikachu", object(), env=both, recognize=recognize)
+        self.assertEqual(calls, [1])
+        self.assertIn("ナッシー", text)
+        routed = route_card_language(text, {"en": 0.9, "ja": 0.1, "zh": 0.1}, enabled=True)
+        self.assertEqual(routed, ("ja", REASON_CONTAINS_KANA))
+
+    def test_missing_model_falls_back_without_raising(self):
+        import script_ocr_v5
+
+        script_ocr_v5._missing_logged = False
+        env = {
+            "LANG_ROUTER_V2": "1",
+            "LANG_SCRIPT_OCR_V5": "1",
+            "LANG_OCR_V5_REC": "/no/such/ppocrv5-mobile-rec.onnx",
+            "LANG_OCR_V5_DICT": "/no/such/ppocrv5_dict.txt",
+        }
+        self.assertIsNone(resolve_v5_files(env))
+        with self.assertLogs("cardflow.script_ocr_v5", level="WARNING") as captured:
+            first = recognize_boxes(object(), env=env)
+            second = recognize_boxes(object(), env=env)
+        self.assertIsNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(len(captured.output), 1)
+        text = ocr_text_for_match("皮卡丘", object(), env=env)
+        self.assertEqual(text, "皮卡丘")
+        self.assertEqual(
+            route_card_language(text, {"ja": 0.1, "zh": 0.8}, enabled=True),
+            route_card_language("皮卡丘", {"ja": 0.1, "zh": 0.8}, enabled=True),
+        )
+
+        def boom(_image, _rec, _dict):
+            raise RuntimeError("onnxruntime missing")
+
+        script_ocr_v5._missing_logged = False
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = Path(tmp) / "ppocrv5-mobile-rec.onnx"
+            dictionary = Path(tmp) / "ppocrv5_dict.txt"
+            rec.write_bytes(b"not-a-model")
+            dictionary.write_text("x\n")
+            present = {
+                "LANG_OCR_V5_REC": str(rec),
+                "LANG_OCR_V5_DICT": str(dictionary),
+            }
+            with self.assertLogs("cardflow.script_ocr_v5", level="WARNING"):
+                self.assertIsNone(recognize_boxes(object(), env=present, runner=boom))
+
+    def test_script_flag_values_and_index_fallback_dir(self):
+        self.assertFalse(script_ocr_v5_enabled({}))
+        self.assertFalse(script_ocr_v5_enabled({"LANG_SCRIPT_OCR_V5": "0"}))
+        self.assertTrue(script_ocr_v5_enabled({"LANG_SCRIPT_OCR_V5": "on"}))
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "openclip-index"
+            index.mkdir()
+            ocr_dir = Path(tmp) / "ocr-v5"
+            ocr_dir.mkdir()
+            rec = ocr_dir / "ppocrv5-mobile-rec.onnx"
+            dictionary = ocr_dir / "ppocrv5_dict.txt"
+            rec.write_bytes(b"x")
+            dictionary.write_text("dict\n")
+            found = resolve_v5_files({"LIVE_IDENTITY_INDEX": str(index)})
+            self.assertEqual(found, (rec, dictionary))
+
+
 class ServeWireTests(unittest.TestCase):
     def test_serve_guards_the_router_with_the_flag(self):
         serve = (ROOT / "serve.py").read_text()
@@ -398,12 +550,22 @@ class ServeWireTests(unittest.TestCase):
         self.assertLess(guard, call)
         # Flag-off return happens before any router call.
         self.assertIn("return payload", serve[guard:call])
+        ocr_call = serve.index("ocr_text_for_match(")
+        self.assertLess(guard, ocr_call)
+        self.assertLess(ocr_call, call)
+        self.assertIn("return payload", serve[guard:ocr_call])
+        self.assertIn("LANG_SCRIPT_OCR_V5", serve)
 
     def test_image_copies_router_module(self):
         docker = (ROOT / "Dockerfile").read_text()
-        self.assertIn("lang_router.py", docker)
-        copied = docker.split("COPY --chown=app:app", 1)[1]
-        self.assertIn("lang_router.py", copied.split("reranker", 1)[0])
+        copied = docker.split("COPY --chown=app:app", 1)[1].split("reranker", 1)[0]
+        for name in ("lang_router.py", "script_ocr_logic.py", "script_ocr_v5.py"):
+            self.assertIn(name, copied)
+        self.assertIn("onnxruntime", docker)
+        self.assertIn("rapidocr-onnxruntime==1.2.3", docker)
+        self.assertNotIn("|onnxruntime)", docker)
+        workflow = (ROOT.parents[1] / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn("test_lang_router.py", workflow)
 
 
 if __name__ == "__main__":

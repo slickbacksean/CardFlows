@@ -83,6 +83,10 @@ Accept gate: top-1 similarity ≥ `LIVE_IDENTITY_ACCEPT` (default `0.86`) **and*
 
 `LANG_ROUTER_V2=1` retunes catalog choice from OCR script plus each catalog's top-1 raw cosine (`en` / `ja` / `zh`). Optional paths `LANG_CATALOG_JA`, `LANG_CATALOG_ZH`, `LANG_CATALOG_ZH_HANS`, and `LANG_CATALOG_ZH_TW` register extra catalogs (not loaded from git). If only English is configured, the registry is a no-op and the match body stays the English answer. An optional raw OCR form field `ocr` is read only when the flag is on. Thresholds: `LANG_ROUTER_HANZI_JA_MARGIN` (0.02), `LANG_ROUTER_LATIN_EN_FLOOR` (0.35), `LANG_ROUTER_LATIN_BEST_OVER_EN` (0.08), `LANG_ROUTER_LATIN_BEST_OVER_OTHER` (0.05).
 
+`LANG_SCRIPT_OCR_V5` also defaults **off** and must stay off in Railway and production. It does nothing unless `LANG_ROUTER_V2=1`. With both on, the sidecar OCRs the warped crop (3× cubic upscale) using RapidOCR's bundled `ch_PP-OCRv3_det` and a PP-OCRv5 mobile recognizer. Kana in the kept boxes selects JA through the existing v2 rule. No kana leaves the client OCR text alone (no hanzi-without-kana override). Box score minimum is 0.3, and a box with exactly one CJK character is ignored.
+
+The v5 files are not in git. Set `LANG_OCR_V5_REC` and `LANG_OCR_V5_DICT`, or place `ppocrv5-mobile-rec.onnx` and `ppocrv5_dict.txt` in `$LIVE_IDENTITY_INDEX/../ocr-v5/` or `/data/trained-model/ocr-v5/`. If those files or onnxruntime are missing, the sidecar logs once and uses the client OCR text.
+
 ## Wire into PokeSniper API
 
 ```bash

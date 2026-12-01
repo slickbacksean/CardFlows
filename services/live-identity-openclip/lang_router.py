@@ -23,6 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from script_ocr_logic import is_hanzi as _is_hanzi
+from script_ocr_logic import is_kana as _is_kana
+
 # Retuned-rule thresholds. Override with LANG_ROUTER_* env vars.
 HANZI_JA_MARGIN = 0.02
 LATIN_EN_FLOOR = 0.35
@@ -217,27 +220,6 @@ def lang_router_v2_enabled(env: Mapping[str, str] | None = None) -> bool:
     src = os.environ if env is None else env
     raw = str(src.get("LANG_ROUTER_V2", "") or "").strip().lower()
     return raw in _ON_VALUES
-
-
-def _is_kana(ch: str) -> bool:
-    """Hiragana / katakana letters. Katakana middle dot U+30FB is not kana."""
-    code = ord(ch)
-    if 0x3041 <= code <= 0x3096 or 0x3099 <= code <= 0x309F:
-        return True
-    if 0x30A1 <= code <= 0x30FA or code == 0x30FC or 0x30FD <= code <= 0x30FF:
-        return True
-    if 0x31F0 <= code <= 0x31FF:
-        return True
-    if 0xFF66 <= code <= 0xFF9D:
-        return True
-    return False
-
-
-def _is_hanzi(ch: str) -> bool:
-    code = ord(ch)
-    if 0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF:
-        return True
-    return 0xF900 <= code <= 0xFAFF
 
 
 def baseline_route(ocr_text: str | None) -> tuple[str, str]:
