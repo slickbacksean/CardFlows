@@ -29,8 +29,14 @@ Env (OpenCLIP fallback):
   LIVE_IDENTITY_LIVE_FLOOR_MARGIN  Margin required for floor (default 0.045)
 
 Env (card-language router, default OFF — do not enable in production):
-  LANG_ROUTER_V2=0          Unset or 0: /v1/match is unchanged.
+  LANG_ROUTER_V2=0          Unset or 0: /v1/match is unchanged. Script OCR does not run.
                             1: retune EN/JA/ZH catalog choice from OCR + top-1 cosines.
+  LANG_SCRIPT_OCR_V5=0      Unset or 0: client OCR text only (even if LANG_ROUTER_V2=1).
+                            1: also OCR the warped crop with PP-OCRv5 mobile rec. Kana -> JA.
+                            Requires LANG_ROUTER_V2. Stays OFF in Railway/production.
+  LANG_OCR_V5_REC / LANG_OCR_V5_DICT
+                            Optional paths. Else $LIVE_IDENTITY_INDEX/../ocr-v5/, else
+                            /data/trained-model/ocr-v5/ (ppocrv5-mobile-rec.onnx, ppocrv5_dict.txt).
   LANG_CATALOG_JA / _ZH / _ZH_HANS / _ZH_TW
                             Optional catalog paths. EN-only (the default) is a no-op.
 """
@@ -53,6 +59,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image
 
 from lang_router import apply_language_route, lang_router_v2_enabled, registry_from_env
+from script_ocr_v5 import ocr_text_for_match
 from orb_rerank import rerank_near_tie
 from warp import warp_card
 from trained_dinov2 import load_trained_model, TrainedModel
@@ -443,13 +450,17 @@ def _apply_lang_router(
   ocr: str | None,
   name: str | None,
   names: str | None,
+  image: Image.Image | None = None,
 ) -> dict[str, Any]:
-  """LANG_ROUTER_V2 off: same dict, no router call, no extra JSON keys."""
+  """LANG_ROUTER_V2 off: same dict, no router call, no script OCR."""
   if not lang_router_v2_enabled():
     return payload
+  # Script OCR runs only when LANG_SCRIPT_OCR_V5 is also on, and only on this
+  # image (the crop after warp). Missing v5 models fall back to client text.
+  text = ocr_text_for_match(_router_ocr_text(ocr, name, names), image)
   return apply_language_route(
     payload,
-    _router_ocr_text(ocr, name, names),
+    text,
     scores=_en_top_score(payload),
     registry=_LANG_REGISTRY,
     enabled=True,
@@ -587,7 +598,7 @@ async def match(
       "timings": timings,
       "candidates": candidates,
     }
-    return JSONResponse(_apply_lang_router(payload, ocr, name, names))
+    return JSONResponse(_apply_lang_router(payload, ocr, name, names, image))
   
   # OpenCLIP fallback
   query = _embed(image)
@@ -648,7 +659,7 @@ async def match(
     "timings": timings,
     "candidates": candidates[:TOPK],
   }
-  return JSONResponse(_apply_lang_router(payload, ocr, name, names))
+  return JSONResponse(_apply_lang_router(payload, ocr, name, names, image))
 
 
 if __name__ == "__main__":
