@@ -38,8 +38,6 @@ describe("server-side sign-in gate", () => {
       appApiKey: null,
       opsToken: "test-ops-token",
       livestreamEnabled: () => true,
-      gradingEnabled: () => true,
-      trendingEnabled: () => true,
       gradeJobs: true,
     });
     const routes = new Map<string, { method: string; path: string }>();
@@ -51,9 +49,6 @@ describe("server-side sign-in gate", () => {
     const checked: string[] = [];
     for (const [key, { method, path }] of routes) {
       if (PUBLIC.includes(key)) continue;
-      // Static /admin and /ops have their own gates (redirect / ops token), not the session cookie.
-      if (!path.startsWith("/v1/")) continue;
-      if (path.startsWith("/v1/ops") || path.startsWith("/ops")) continue;
       const res = await app.request(concretePath(path), {
         method,
         headers: { "content-type": "application/json" },
