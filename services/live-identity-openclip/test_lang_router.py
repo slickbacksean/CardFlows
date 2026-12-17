@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
+import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -556,6 +560,152 @@ class ServeWireTests(unittest.TestCase):
         self.assertIn("return payload", serve[guard:ocr_call])
         self.assertIn("LANG_SCRIPT_OCR_V5", serve)
 
+    def test_unset_flags_import_start_and_match_matches_main(self):
+        """Unset flags: sidecar imports, starts, and /v1/match matches main.
+
+        Both LANG_ROUTER_V2 and LANG_SCRIPT_OCR_V5 stay unset. startup() must
+        return, /health stays the no-model shape, and a kana OCR crop that the
+        retuned router would send to JA still returns the English payload main
+        builds (no lang keys, router and script OCR not called).
+        """
+        try:
+            import numpy  # noqa: F401
+            from PIL import Image
+            import cv2  # noqa: F401
+        except ImportError as exc:
+            self.skipTest(f"sidecar import deps missing: {exc}")
+
+        saved_env = {
+            key: os.environ.get(key)
+            for key in ("LANG_ROUTER_V2", "LANG_SCRIPT_OCR_V5", "LIVE_IDENTITY_INDEX", "LIVE_IDENTITY_TOKEN")
+        }
+        stubbed: list[str] = []
+        for key in ("LANG_ROUTER_V2", "LANG_SCRIPT_OCR_V5", "LIVE_IDENTITY_TOKEN"):
+            os.environ.pop(key, None)
+        # Missing index is the same no-model boot main uses when the volume is empty.
+        os.environ["LIVE_IDENTITY_INDEX"] = "/no/such/live-identity-index"
+        try:
+            stubbed = _install_sidecar_import_stubs()
+            sys.modules.pop("serve", None)
+            import serve
+
+            self.assertFalse(lang_router_v2_enabled())
+            self.assertFalse(script_ocr_v5_enabled())
+            self.assertIsNone(os.environ.get("LANG_ROUTER_V2"))
+            self.assertIsNone(os.environ.get("LANG_SCRIPT_OCR_V5"))
+
+            serve.startup()
+            health = serve.health()
+            self.assertEqual(health.status_code, 200)
+            self.assertFalse(health.body["ok"])
+            self.assertFalse(health.body["ready"])
+            self.assertFalse(health.body["modelsPresent"])
+            self.assertFalse(health.body["fusionLoaded"])
+            self.assertFalse(health.body["printRerank"])
+            self.assertEqual(health.body["service"], "cardflow-live-identity")
+            self.assertEqual(health.body["error"], "LIVE_IDENTITY_INDEX missing")
+
+            crop = _png_crop()
+            with self.assertRaises(serve.HTTPException) as not_ready:
+                asyncio.run(_post_match(serve, crop, ocr="ピカチュウ"))
+            self.assertEqual(not_ready.exception.status_code, 503)
+            self.assertEqual(not_ready.exception.detail, "LIVE_IDENTITY_INDEX missing")
+
+            class _Model:
+                accept = 0.68
+                margin = 0.02
+                last_boosted = None
+
+                def match(self, image, name_tokens=None, collector_tokens=None):
+                    return (
+                        [
+                            {"tcgdexId": "base1-58", "name": "Pikachu", "similarity": 0.91},
+                            {"tcgdexId": "base1-4", "name": "Charizard", "similarity": 0.40},
+                        ],
+                        {"embedMs": 1.25},
+                    )
+
+            serve._trained_model = _Model()
+            serve._pipeline = "trained_dinov2"
+            serve._ready_error = None
+            serve._print_rerank = None
+            # Kana in the client OCR selects JA when the router is on.
+            self.assertEqual(
+                route_card_language("ピカチュウ", {"en": 0.91, "ja": 0.99, "zh": 0.1}, enabled=True)[0],
+                "ja",
+            )
+            ocr_calls: list[int] = []
+            route_calls: list[int] = []
+
+            def _ocr_must_not_run(*_args, **_kwargs):
+                ocr_calls.append(1)
+                raise AssertionError("script OCR ran with LANG_SCRIPT_OCR_V5 unset")
+
+            def _route_must_not_run(*_args, **_kwargs):
+                route_calls.append(1)
+                raise AssertionError("language router ran with LANG_ROUTER_V2 unset")
+
+            serve.ocr_text_for_match = _ocr_must_not_run
+            serve.apply_language_route = _route_must_not_run
+            with self.assertNoLogs("cardflow.lang_router", level="DEBUG"), self.assertNoLogs(
+                "cardflow.script_ocr_v5", level="DEBUG"
+            ):
+                response = asyncio.run(_post_match(serve, crop, ocr="ピカチュウ", name="Pikachu"))
+            self.assertEqual(ocr_calls, [])
+            self.assertEqual(route_calls, [])
+            self.assertEqual(response.status_code, 200)
+            body = dict(response.body)
+            timings = body.pop("timings")
+            self.assertEqual(
+                set(body),
+                {
+                    "ok",
+                    "pipeline",
+                    "accepted",
+                    "reason",
+                    "orb",
+                    "tcgdexId",
+                    "similarity",
+                    "margin",
+                    "warped",
+                    "candidates",
+                },
+            )
+            self.assertEqual(
+                body,
+                {
+                    "ok": True,
+                    "pipeline": "trained_dinov2",
+                    "accepted": True,
+                    "reason": "accepted",
+                    "orb": "not_applicable",
+                    "tcgdexId": "base1-58",
+                    "similarity": 0.91,
+                    "margin": 0.51,
+                    "warped": False,
+                    "candidates": [
+                        {"tcgdexId": "base1-58", "name": "Pikachu", "similarity": 0.91},
+                        {"tcgdexId": "base1-4", "name": "Charizard", "similarity": 0.40},
+                    ],
+                },
+            )
+            self.assertNotIn("lang", response.body)
+            self.assertNotIn("langReason", response.body)
+            for key in ("decodeMs", "warpMs", "totalMs", "embedMs", "rerankMs", "orbMs"):
+                self.assertIn(key, timings)
+            # Both live return sites go through the same flag guard.
+            source = (ROOT / "serve.py").read_text()
+            self.assertEqual(source.count("return JSONResponse(_apply_lang_router("), 2)
+        finally:
+            sys.modules.pop("serve", None)
+            for name in stubbed:
+                sys.modules.pop(name, None)
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
     def test_image_copies_router_module(self):
         docker = (ROOT / "Dockerfile").read_text()
         copied = docker.split("COPY --chown=app:app", 1)[1].split("reranker", 1)[0]
@@ -566,6 +716,143 @@ class ServeWireTests(unittest.TestCase):
         self.assertNotIn("|onnxruntime)", docker)
         workflow = (ROOT.parents[1] / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn("test_lang_router.py", workflow)
+
+
+class _NoGrad:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *_args):
+        return False
+
+
+def _install_sidecar_import_stubs() -> list[str]:
+    """Stand-ins for the ML stack so serve.py can import with flags off."""
+    installed: list[str] = []
+
+    def add(name: str, module: types.ModuleType) -> None:
+        sys.modules[name] = module
+        installed.append(name)
+
+    torch = types.ModuleType("torch")
+    nn = types.ModuleType("torch.nn")
+    functional = types.ModuleType("torch.nn.functional")
+
+    class _TorchModule:
+        pass
+
+    nn.Module = _TorchModule
+    torch.nn = nn
+    torch.nn.functional = functional
+
+    class _Cuda:
+        @staticmethod
+        def is_available() -> bool:
+            return False
+
+    torch.cuda = _Cuda()
+    torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False))
+    torch.device = lambda name="cpu": name
+    torch.no_grad = _NoGrad
+    add("torch", torch)
+    add("torch.nn", nn)
+    add("torch.nn.functional", functional)
+
+    hnsw = types.ModuleType("hnswlib")
+
+    class _Index:
+        pass
+
+    hnsw.Index = _Index
+    add("hnswlib", hnsw)
+    add("open_clip", types.ModuleType("open_clip"))
+    add("timm", types.ModuleType("timm"))
+    add("uvicorn", types.ModuleType("uvicorn"))
+
+    fastapi = types.ModuleType("fastapi")
+    responses = types.ModuleType("fastapi.responses")
+
+    class JSONResponse:
+        def __init__(self, content=None, status_code: int = 200, **_kwargs):
+            self.body = content
+            self.status_code = status_code
+
+    class HTTPException(Exception):
+        def __init__(self, status_code: int, detail: str | None = None):
+            super().__init__(detail)
+            self.status_code = status_code
+            self.detail = detail
+
+    class _App:
+        def __init__(self, **_kwargs):
+            self.routes: dict = {}
+
+        def post(self, path: str):
+            def deco(fn):
+                self.routes[("POST", path)] = fn
+                return fn
+
+            return deco
+
+        def get(self, path: str):
+            def deco(fn):
+                self.routes[("GET", path)] = fn
+                return fn
+
+            return deco
+
+        def on_event(self, _event: str):
+            def deco(fn):
+                return fn
+
+            return deco
+
+    def _unused(default=None, **_kwargs):
+        return default
+
+    class UploadFile:
+        pass
+
+    fastapi.FastAPI = _App
+    fastapi.File = _unused
+    fastapi.Form = _unused
+    fastapi.Header = _unused
+    fastapi.HTTPException = HTTPException
+    fastapi.UploadFile = UploadFile
+    responses.JSONResponse = JSONResponse
+    fastapi.responses = responses
+    add("fastapi", fastapi)
+    add("fastapi.responses", responses)
+    return installed
+
+
+def _png_crop():
+    from PIL import Image
+
+    image = Image.new("RGB", (8, 8), (220, 20, 20))
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    raw = buf.getvalue()
+
+    class _Crop:
+        async def read(self) -> bytes:
+            return raw
+
+    return _Crop()
+
+
+async def _post_match(serve, crop, ocr: str | None = None, name: str | None = None):
+    return await serve.match(
+        crop=crop,
+        name=name,
+        quad=None,
+        names=None,
+        number=None,
+        numbers=None,
+        ocr=ocr,
+        authorization=None,
+        x_cardflow_token=None,
+    )
 
 
 if __name__ == "__main__":
