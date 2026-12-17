@@ -1,6 +1,6 @@
 # Release env layout (P4)
 
-Expo Go keeps working (`npx expo start`; Expo Go already includes `expo-updates` and ignores this project's EAS channels). **Preview and production builds need one real value, `EXPO_PUBLIC_API_URL`.** Everything else is optional and stays off until Sean sets it. A TestFlight/dev-client iOS binary must **rebuild** once so it contains `expo-updates`.
+Expo Go keeps working (`npx expo start`; Expo Go already includes `expo-updates` and ignores this project's EAS channels). **Preview, production, and internal (`play`) builds need one real value, `EXPO_PUBLIC_API_URL`.** Everything else is optional and stays off until Sean sets it. A TestFlight/dev-client iOS binary must **rebuild** once so it contains `expo-updates`.
 
 ## EAS profiles (`apps/mobile/eas.json`)
 | Profile | Use | `APP_ENV` | EAS environment | Status today |
@@ -8,6 +8,7 @@ Expo Go keeps working (`npx expo start`; Expo Go already includes `expo-updates`
 | `development` | Dev client, internal | `development` | `development` | Android works now. iOS needs the Apple account. EAS Update channel `development`. |
 | `preview` | Internal test build | `preview` | `preview` | **Android preview works now** (APK, internal distribution). iOS (ad hoc / TestFlight) is blocked until the Apple Developer account exists. EAS Update channel `preview`. |
 | `production` | Store build | `production` | `production` | Android AAB works once the API URL is set. iOS is blocked on the Apple account. EAS Update channel `production`. |
+| `play` | Google Play internal AAB | `internal` | inherits `production` | Extends `production`. Android `app-bundle`. EAS Update channel `internal`. `EXPO_PUBLIC_APP_ENV` / `EXPO_PUBLIC_SENTRY_ENVIRONMENT` are `internal` so Sentry/PostHog don't tag these as production. Same release rules as production (public API URL required; no committed URL in eas.json). |
 
 All three profiles extend `base` (Node 22.22.0 and the PostHog host). Preview and production also set `SENTRY_DISABLE_AUTO_UPLOAD=true`; see Sentry below. **No secret or per-environment value is committed.** Real values go in EAS environment variables:
 
@@ -22,9 +23,9 @@ Repeat for `preview`, and for `development` if wanted. `apps/mobile/.env.example
 > **`sensitive` only hides the value in EAS logs and the dashboard.** An `EXPO_PUBLIC_*` value is still inlined into the JS bundle, so anyone with the app can read it. Use `secret` visibility only for build-time values that never reach the bundle (for example, a future `SENTRY_AUTH_TOKEN`).
 
 ## Build-time checks (`apps/mobile/app.config.ts`)
-- `APP_ENV` must be `development`, `preview` or `production`. Unset means development, and any other value fails the build.
-- **Preview/production fail to build** if `EXPO_PUBLIC_API_URL` is missing, isn't an http(s) URL, or points at a loopback/LAN host (`localhost`, `127.x`, `10.x` including the emulator's `10.0.2.2`, `192.168.x`, `172.16–31.x`, `169.254.x`, `::1`, `*.local`). Only the API URL is required. Sentry and PostHog can stay unset.
-- `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING` set in a production build fails the build.
+- `APP_ENV` must be `development`, `preview`, `production` or `internal`. Unset means development, and any other value fails the build.
+- **Preview/production/internal fail to build** if `EXPO_PUBLIC_API_URL` is missing, isn't an http(s) URL, or points at a loopback/LAN host (`localhost`, `127.x`, `10.x` including the emulator's `10.0.2.2`, `192.168.x`, `172.16–31.x`, `169.254.x`, `::1`, `*.local`). Only the API URL is required. Sentry and PostHog can stay unset.
+- `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING` set in a production or internal build fails the build.
 - `extra.release` holds only booleans and key names (`apiUrlSet`, `crashReportingConfigured`, `analyticsConfigured`, `missingForRelease`, `optionalUnset`), never the values.
 
 **Runtime backstop:** a build with `!__DEV__` and no usable API URL shows a "PokeSniper can't connect" screen instead of the app. It never falls back to `127.0.0.1` or `10.0.2.2` (`releaseApiUrlProblem`, `resolveClientApiUrl` in `packages/shared/src/client-api-url.ts`). Dev builds keep using the local API.
@@ -35,7 +36,7 @@ Repeat for `preview`, and for `development` if wanted. `apps/mobile/.env.example
 | Variable | What it does | Profiles that may set it | Unset means |
 |---|---|---|---|
 | `EXPO_PUBLIC_APP_ENV` | Profile name (set by eas.json) | all | development |
-| `EXPO_PUBLIC_API_URL` | PokeSniper API base URL | all (**required** in preview/production) | local dev API (dev only); preview/production builds fail |
+| `EXPO_PUBLIC_API_URL` | PokeSniper API base URL | all (**required** in preview/production/internal) | local dev API (dev only); preview/production/internal builds fail |
 | `EXPO_PUBLIC_SENTRY_DSN` | Sentry crash reports | all | crash reporting off |
 | `EXPO_PUBLIC_SENTRY_ENVIRONMENT` | Sentry `environment` override | all | `EXPO_PUBLIC_APP_ENV` |
 | `EXPO_PUBLIC_CARD_FLOW_IAP_ENABLED` | In-app purchases (`true`/`1`); off hides every price | all | off: no prices, "Subscriptions are opening soon." |
@@ -48,9 +49,9 @@ Repeat for `preview`, and for `development` if wanted. `apps/mobile/.env.example
 | `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` | Google sign-in, iOS OAuth client ID (public) | all | Google button hidden on iOS |
 | `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google sign-in, Android OAuth client ID (public) | all | Google button hidden on Android |
 | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Google sign-in, web OAuth client ID (public) | all | Google button hidden on web |
-| `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING` | Livestream timing logs (`=1`) | development, preview (**enforced**: a production build fails) | off |
+| `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING` | Livestream timing logs (`=1`) | development, preview (**enforced**: a production or internal build fails) | off |
 | `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TEMPORAL_VOTING` | Multi-frame temporal voting: averages per-frame similarities + best frame's score across hold (`=1`). Research shows +4.5pp on streams, +10pp on eBay. | all | off |
-| `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT` | Bulk livestream price snapshot (`=1`) | development, preview (**enforced**: production fails). Default **off** — TCGplayer on-device cache is under Policy review. | off |
+| `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT` | Bulk livestream price snapshot (`=1`) | development, preview (**enforced**: production and internal fail). Default **off** — TCGplayer on-device cache is under Policy review. | off |
 | `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TCGPLAYER_LINK` | HUD link-out “See prices on TCGplayer” (`=1`) | all | off |
 
 ## API env (staging and production)
@@ -147,7 +148,7 @@ Keep `TRAINED_MODEL_WEIGHTS` / `_CAT_FULL` / `_ART` / `_CAT_IDS`. Do **not** cha
 ## OTA updates (EAS Update)
 `expo-updates` is installed (`apps/mobile`, SDK 57). Config was already in place; OTA still needs a **rebuild** of each native binary so the module is in the IPA/APK:
 - `app.json`: `runtimeVersion: { "policy": "fingerprint" }` (Dev Ops: a native change gets a new runtime automatically) and `updates.url` (`https://u.expo.dev/<EAS project id>`). `updates.enabled` is true, `checkAutomatically` is `ON_LOAD`, `fallbackToCacheTimeout` is 0.
-- `eas.json` channels match the profiles: `development`, `preview`, `production`.
+- `eas.json` channels match the profiles: `development`, `preview`, `production`, plus `play` → `internal`.
 - **Expo Go still works.** `npx expo start` loads JS from Metro. Expo Go already includes `expo-updates`; it ignores this project's fingerprint `runtimeVersion` and EAS channels. Do not call `Updates.reloadAsync` / `checkForUpdateAsync` on the Expo Go path (Sentry reads `Updates.channel` only when not in Expo Go).
 - After the next EAS **rebuild**: publish with `eas update --channel production --message "..."`. Same for `preview` and `development`. Roll back with `eas update:republish`.
 
