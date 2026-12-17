@@ -38,6 +38,9 @@ describe("server-side sign-in gate", () => {
       appApiKey: null,
       opsToken: "test-ops-token",
       livestreamEnabled: () => true,
+      // Kill switches answer 503 before the session check while a feature is off.
+      gradingEnabled: () => true,
+      trendingEnabled: () => true,
       gradeJobs: true,
     });
     const routes = new Map<string, { method: string; path: string }>();
@@ -49,6 +52,8 @@ describe("server-side sign-in gate", () => {
     const checked: string[] = [];
     for (const [key, { method, path }] of routes) {
       if (PUBLIC.includes(key)) continue;
+      // Admin dashboard shell. /admin redirects to /admin/; the SPA is not a session API.
+      if (path === "/admin" || path.startsWith("/admin/")) continue;
       const res = await app.request(concretePath(path), {
         method,
         headers: { "content-type": "application/json" },
