@@ -244,7 +244,7 @@ import {
   getAdminAuditLog,
   checkAdminStatus,
 } from "./routes/admin";
-import { bootstrapAdminRoles } from "./admin-auth";
+import { bootstrapAdminRolesAtStartup } from "./admin-auth";
 import {
   subscribe,
   unsubscribe,
@@ -650,6 +650,8 @@ export function createApp(
   store: StorePort = createMemoryStore(),
   options: CreateAppOptions = {},
 ) {
+  // After migrations (createSqliteStore) and store init; index.ts calls serve() only after this returns.
+  bootstrapAdminRolesAtStartup(store);
   /** Sean (Oct 19): a scan's photo is deleted once identification and every confirm are done. */
   function deleteScanPhotoWhenSettled(userId: string, scan: ScanRecord): void {
     const pending = scan.cardResults?.some((row) => row.state !== "confirmed" && row.state !== "skipped");
