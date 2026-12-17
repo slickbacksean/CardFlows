@@ -32,6 +32,14 @@ import {
 import type { CardMagicClient } from "./cardmagic-adapter";
 import { cardMagicCornersToExtraShots, tryCardMagicForGrade, type GradeCropPath } from "./grade-cardmagic";
 import { canCardMagicUseBudget, consumeCardSightBudget, releaseCardSightBudget } from "./cardsight-budget";
+import {
+  cardSightFailureCode,
+  cardSightRequestNeverSent,
+  cardSightReservationRefunds,
+  inHouseScanIsConfident,
+  logCardSightScanFallback,
+  recognitionAfterCardSightMiss,
+} from "./cardsight-adapter";
 import { ALLOWANCE_TOMBSTONE_TTL_MS, allowanceTombstoneKey, normalizeEmail, type DeletionAuditKind } from "./account-store";
 import { routePath } from "hono/route";
 import { CARDSIGHT_CONSENT_VERSION, INVITED_USERS, EMAIL_CODE_LIFETIME_SENDS, EMAIL_SENDS_PER_ADDRESS_PER_DAY, UNVERIFIED_ACCOUNT_TTL_DAYS, EMAIL_CODE_LENGTH, EMAIL_RESEND_COOLDOWN_MS, EMAIL_UNVERIFIED_CODE, EMAIL_VERIFICATION_COPY, EMAIL_VERIFICATION_TTL_MS, isEmailCode, passwordResetEmailText, verificationEmailText, quotaAnchor, quotaPeriodFor, ACCOUNT_AUTH_COPY, ACCOUNT_DELETION_COPY, PASSWORD_RESET_TTL_MS, GUEST_MINT_WINDOW_MS, GUEST_SESSION_TTL_MS, isValidEmail, passwordProblem, GUEST_USER_PREFIX, SIGNUP_REQUIRED_CODE, guestIdentity, guestRouteBlockReason, isGuestUserId, isHot, parsePerfBatch, signupMessage, type SignupReason } from "@cardflow/shared";
@@ -3130,10 +3138,11 @@ export function createApp(
           });
         // Policy Reviewer (Oct 17): CardSight only for an account that attested 18+ AND has
         // current consent. Guests never (cap 0 too), whatever consent they send.
-        // Sean: the photo goes to CardSight only with this user's current consent, checked here,
-        // right before the adapter. Without it (or if CardSight misses) the local matcher runs.
-        // Backend review M5: also only while this user's monthly CardSight cap has room. A use is
-        // taken only when the adapter is actually called (not for cache hits).
+        // The in-house matcher runs first. CardSight is one fallback call when that
+        // result is not confident, and only with this user's current consent, checked
+        // here. No consent, over the cap, or CardSight off returns the in-house result.
+        // Backend review M5: a use is taken only when the adapter is actually called
+        // (not for cache hits, and not when the in-house result is already confident).
         const monthKey = cardSightMonthKey(now());
         const userCap = isGuestUserId(userId) ? CARDSIGHT_GUEST_MONTHLY_CAP : cardSightUserCaps.signedIn;
         const cardSight =
@@ -3146,19 +3155,27 @@ export function createApp(
             ? options.cardSight
             : null;
         // Reserve the per-user cap before the vendor call so concurrent scans cannot
-        // overshoot. Release on a miss so errors/timeouts still don't count.
+        // overshoot. A timeout or any HTTP response keeps the slot. Refund only when
+        // the request never reached CardSight. A throw is logged and swallowed: the
+        // scan returns the in-house answer, or a low-confidence not-sure result.
         // Global budget is reserved inside the adapter the same way.
         const runLive = cardSight
           ? async () => {
-              if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return runLocal();
+              const local = await runLocal();
+              if (inHouseScanIsConfident(local)) return local;
+              if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return local;
               try {
-                const first = await cardSight.identifyCard(identifyRequest);
-                if (first.ok) return first;
-                store.consents.releaseMonthlyUse(userId, monthKey);
-                return runLocal();
+                const vendor = await cardSight.identifyCard(identifyRequest);
+                if (vendor.ok && vendor.detections.length > 0) return vendor;
+                const refunded = cardSightReservationRefunds(vendor);
+                if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+                logCardSightScanFallback({ code: vendor.error?.code ?? "NO_MATCH", refunded });
+                return recognitionAfterCardSightMiss(local);
               } catch (error) {
-                store.consents.releaseMonthlyUse(userId, monthKey);
-                throw error;
+                const refunded = cardSightRequestNeverSent(error);
+                if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+                logCardSightScanFallback({ code: cardSightFailureCode(error), refunded });
+                return recognitionAfterCardSightMiss(local);
               }
             }
           : runLocal;
@@ -3724,7 +3741,8 @@ export function createApp(
             const used = store.getVendorQuotaUsage("cardsight", monthKey);
             return canCardMagicUseBudget(used, cardSightMonthlyBudget, cardMagicIdReserve);
           },
-          // Peek before the call; charge only after a successful CardMagic response.
+          // Peek before the call. A timeout or HTTP response keeps the reserved slot.
+          // Refund only when the request never reached CardSight.
           budgetRemaining: () =>
             cardSightMonthlyBudget == null ||
             store.getVendorQuotaUsage("cardsight", monthKey) < cardSightMonthlyBudget,

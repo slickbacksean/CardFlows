@@ -4,6 +4,7 @@
  */
 import type { DetectCropResult, PhotoPregradeSide } from "@cardflow/shared";
 import type { CardMagicClient, CardMagicCornerSet, CardMagicResult } from "./cardmagic-adapter";
+import { cardSightRequestNeverSent } from "./cardsight-adapter";
 import { stripImageMetadata } from "./grade-image";
 import type { GradeStill } from "./grade-photo-flow";
 
@@ -24,12 +25,18 @@ export interface GradeCardMagicGate {
   budgetRemaining?: () => boolean;
   /** Reserve one per-user monthly CardSight slot before the vendor call. */
   takeUse?: () => boolean;
-  /** Give back the per-user slot when CardMagic did not succeed. */
+  /** Give back the per-user slot when the request never reached CardSight. */
   releaseUse?: () => void;
   /** Reserve the global budget before the vendor call. */
   consumeBudget?: () => boolean;
-  /** Give back the global slot when CardMagic did not succeed. */
+  /** Give back the global slot when the request never reached CardSight. */
   releaseBudget?: () => void;
+}
+
+function releaseIfNeverSent(gate: GradeCardMagicGate, neverSent: boolean): void {
+  if (!neverSent) return;
+  gate.releaseUse?.();
+  gate.releaseBudget?.();
 }
 
 export interface GradeCardMagicSuccess {
@@ -86,7 +93,8 @@ export async function tryCardMagicForGrade(input: {
     return { path: "local", reason: "user_cap" };
   }
   // Atomic reserve before HTTP so concurrent requests cannot overshoot the cap.
-  // Net charge stays success-only: release on any miss.
+  // A timeout, HTTP response, or empty body keeps the slot. Refund only when
+  // the request clearly never reached CardSight.
   if (gate.takeUse && !gate.takeUse()) {
     console.info(`grade-cardmagic side=${side} path=local reason=user_cap`);
     return { path: "local", reason: "user_cap" };
@@ -105,13 +113,11 @@ export async function tryCardMagicForGrade(input: {
       fileName: `${side}.jpg`,
     });
   } catch (error) {
-    gate.releaseUse?.();
-    gate.releaseBudget?.();
+    releaseIfNeverSent(gate, cardSightRequestNeverSent(error));
     throw error;
   }
   if (!result.ok) {
-    gate.releaseUse?.();
-    gate.releaseBudget?.();
+    releaseIfNeverSent(gate, result.neverSent === true);
     console.info(
       `grade-cardmagic side=${side} path=local reason=${result.reason} http=${result.httpStatus ?? "-"} ms=${result.elapsedMs}`,
     );
@@ -119,8 +125,6 @@ export async function tryCardMagicForGrade(input: {
   }
   const first = result.cards[0];
   if (!first?.cardJpeg.byteLength) {
-    gate.releaseUse?.();
-    gate.releaseBudget?.();
     console.info(`grade-cardmagic side=${side} path=local reason=empty ms=${result.elapsedMs}`);
     return { path: "local", reason: "empty", result };
   }

@@ -25,7 +25,10 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function spy(name: string, ok = true): { calls: IdentifyCardRequest[]; provider: CardRecognitionProvider } {
+function spy(
+  name: string,
+  mode: boolean | "no-card" | "ambiguous" | "high-confidence" = true,
+): { calls: IdentifyCardRequest[]; provider: CardRecognitionProvider } {
   const calls: IdentifyCardRequest[] = [];
   return {
     calls,
@@ -33,7 +36,8 @@ function spy(name: string, ok = true): { calls: IdentifyCardRequest[]; provider:
       name: name as never,
       async identifyCard(req) {
         calls.push(req);
-        if (!ok) return { ok: false, provider: name, detections: [], error: { code: "PROVIDER_UNAVAILABLE", message: "down" } } as never;
+        if (mode === false) return { ok: false, provider: name, detections: [], error: { code: "PROVIDER_UNAVAILABLE", message: "down" } } as never;
+        if (mode === "no-card" || mode === "ambiguous") return { ...identifyCardMock(mode), provider: name } as never;
         return { ...identifyCardMock("high-confidence"), provider: name } as never;
       },
     },
@@ -57,7 +61,7 @@ function setup(
     ...inner,
     readStoredScanImage: (_scanId, storageRef) => ({ storageRef, mimeType: "image/jpeg", bytes: STORED_JPEG }),
   };
-  const local = spy("mock");
+  const local = spy("mock", "no-card");
   const cardSight = spy("cardsight", opts.cardSightOk ?? true);
   const app = createApp(store, {
     recognition: local.provider,
@@ -104,7 +108,7 @@ describe("CardSight consent: the server enforces it before calling the adapter",
     await scan(app);
     expect(cardSight.calls).toHaveLength(1);
     expect(cardSight.calls[0]!.image).toEqual(STORED_JPEG);
-    expect(local.calls).toHaveLength(0);
+    expect(local.calls).toHaveLength(1);
 
     const off = await consent(app, { granted: false });
     expect(off.body.consent).toMatchObject({ granted: false, needsPrompt: false });
@@ -146,7 +150,7 @@ describe.each(["sqlite", "memory"] as const)("Policy Reviewer: guests never get 
       ...inner,
       readStoredScanImage: (_scanId, storageRef) => ({ storageRef, mimeType: "image/jpeg", bytes: STORED_JPEG }),
     };
-    const local = spy("mock");
+    const local = spy("mock", "no-card");
     const cardSight = spy("cardsight");
     const app = createApp(store, {
       devAutoSession: false,
@@ -355,7 +359,7 @@ describe("Backend review M5: per-user monthly CardSight cap", () => {
     await consent(app, { granted: true, version: CARDSIGHT_CONSENT_VERSION });
     await scan(app);
     await scan(app);
-    expect(local.calls).toHaveLength(0);
+    expect(local.calls).toHaveLength(2);
     await scan(app);
     expect(cardSight.calls).toHaveLength(2);
     expect(local.calls.length).toBeGreaterThan(0);
@@ -417,7 +421,7 @@ describe("Backend review: recognition cache and fallbacks", () => {
     await scan(app);
     await scan(app);
     expect(cardSight.calls).toHaveLength(1);
-    expect(local.calls).toHaveLength(0);
+    expect(local.calls).toHaveLength(1);
     await consent(app, { granted: false });
     await scan(app);
     expect(cardSight.calls).toHaveLength(1);
@@ -460,8 +464,8 @@ describe("Backend review: recognition cache and fallbacks", () => {
   });
 });
 
-describe("CardSight charge-on-success (Sean Oct 18)", () => {
-  it("failed CardSight calls do not use the monthly cap; success does", async () => {
+describe("CardSight budget on a vendor miss", () => {
+  it("a 5xx-style miss keeps the monthly cap; a success does too", async () => {
     const failing = spy("cardsight", false);
     const { app, store, local } = setup({
       cardSight: failing.provider,
@@ -472,7 +476,7 @@ describe("CardSight charge-on-success (Sean Oct 18)", () => {
     await scan(app);
     expect(failing.calls).toHaveLength(1);
     expect(local.calls.length).toBeGreaterThan(0);
-    expect(store.consents.monthlyUse(await currentUserId(app), "2026-10")).toBe(0);
+    expect(store.consents.monthlyUse(await currentUserId(app), "2026-10")).toBe(1);
 
     const ok = spy("cardsight", true);
     const second = setup({
