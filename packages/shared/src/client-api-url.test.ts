@@ -41,11 +41,12 @@ describe("resolveClientApiUrl", () => {
         isDev: true,
         isPhysical: true,
         defaultUrl: LOOPBACK,
+        allowMetroDevApi: true,
       }),
     ).toBe("http://192.168.1.8:8081");
   });
 
-  it("uses Metro's LAN host for Expo Go on a physical phone when no API URL is set", () => {
+  it("never silently uses Metro's LAN host unless allowMetroDevApi is set", () => {
     expect(metroDevApiUrl("192.168.1.8:8081")).toBe("http://192.168.1.8:8081");
     expect(metroDevApiUrl("exp://192.168.1.8:8081")).toBe("http://192.168.1.8:8081");
     expect(metroDevApiUrl("127.0.0.1:8081")).toBeNull();
@@ -58,6 +59,17 @@ describe("resolveClientApiUrl", () => {
         defaultUrl: "http://10.0.2.2:3001",
         metroHost: "192.168.1.8:8081",
       }),
+    ).toBe("http://10.0.2.2:3001");
+    expect(
+      resolveClientApiUrl({
+        configured: null,
+        platform: "android",
+        isDev: true,
+        isPhysical: true,
+        defaultUrl: "http://10.0.2.2:3001",
+        metroHost: "192.168.1.8:8081",
+        allowMetroDevApi: true,
+      }),
     ).toBe("http://192.168.1.8:8081");
     expect(
       resolveClientApiUrl({
@@ -69,6 +81,27 @@ describe("resolveClientApiUrl", () => {
         metroHost: "192.168.1.8:8081",
       }),
     ).toBe(CONFIGURED);
+    expect(
+      resolveClientApiUrl({
+        configured: "http://192.168.1.8:3001",
+        platform: "android",
+        isDev: true,
+        isPhysical: true,
+        defaultUrl: "http://10.0.2.2:3001",
+        metroHost: "192.168.1.8:8081",
+      }),
+    ).toBe("http://192.168.1.8:3001");
+    expect(
+      resolveClientApiUrl({
+        configured: "http://192.168.1.8:3001",
+        platform: "android",
+        isDev: true,
+        isPhysical: true,
+        defaultUrl: "http://10.0.2.2:3001",
+        metroHost: "192.168.1.8:8081",
+        allowMetroDevApi: true,
+      }),
+    ).toBe("http://192.168.1.8:8081");
   });
 });
 

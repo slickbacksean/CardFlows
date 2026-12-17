@@ -8,19 +8,25 @@ import {
   scanPictureSize,
 } from "./grade-still";
 import {
+  CARD_NUMBER_READABLE_MEANING,
+  SCAN_QA_CSV_FORMULA_COLUMNS,
   SCAN_QA_CSV_HEADER,
   SCAN_QA_LOG_MAX_ENTRIES,
+  SCAN_QA_TEMPLATE_CSV_COLUMNS,
   applyScanQaVerdict,
   buildScanQaLogEntry,
   emptyScanQaLog,
   isCardNumberReadable,
   isScanQaModeEnabled,
+  mergeScanQaLogEntry,
+  nextScanQaVerdict,
   outcomeFromScan,
   parseScanQaLog,
   scanQaAccuracy,
   scanQaLogCsv,
   scanQaLogJson,
   serializeScanQaLog,
+  top1NumberMatches,
   trueCardFromCanonical,
   trueCardFromNote,
   upsertScanQaLogEntry,
@@ -34,6 +40,9 @@ function readRepoFile(relativePath: string): string {
   return readFileSync(path.join(repoRoot, relativePath), "utf8");
 }
 
+const TEMPLATE_HEADER =
+  "run_id,scan_no,card_id,segment,consent_state,answer_source,scan_time_pt,repeat,platform,truth_name,truth_set,truth_number,truth_printing,era,finish,condition,holder,similar_group,printed_number_legibility,lighting,capture_path,screen_moire,screen_state,confidence_word,top1_name,top1_set,top1_number,top1_variant_shown,top1_tcgdex_id,truth_in_candidates,printing_scored,outcome,number_in_frame,number_legible_in_photo,top1_number_matches,ocr_number_from_logs,latency_s,screenshot_file,bug_id,notes,counted,is_correct,is_correct_lenient,confident_wrong,api_base_url";
+
 const DEVICE: ScanQaDeviceContext = {
   platform: "android",
   deviceModel: "SM-A136U",
@@ -41,6 +50,9 @@ const DEVICE: ScanQaDeviceContext = {
   appVersion: "1.0.0",
   gitSha: "abc1234",
   expoGo: true,
+  apiBaseUrl: "https://api.pokesniper.app",
+  consentState: "off",
+  answerSource: "in-house",
 };
 
 function identifiedScan() {
@@ -82,7 +94,7 @@ function identifiedScan() {
 }
 
 describe("scan QA log schema and export", () => {
-  it("records predicted card, confidence, and whether the card number was readable", () => {
+  it("records predicted card, confidence, OCR number, and top-1 in candidates", () => {
     const entry = buildScanQaLogEntry({
       id: "scanqa_test",
       now: new Date("2026-12-17T15:00:00.000Z"),
@@ -96,15 +108,24 @@ describe("scan QA log schema and export", () => {
       set: "Base Set",
       cardNumber: "58",
     });
+    expect(entry.cardId).toBe("base1-58");
     expect(entry.confidence).toBe("High");
     expect(entry.cardNumberReadable).toBe(true);
+    expect(entry.ocrNumber).toBe("58");
+    expect(top1NumberMatches(entry)).toBe("Y");
     expect(entry.outcome).toBe("identified");
     expect(entry.latencyMs).toBe(1842);
-    expect(entry.candidates[0]).toMatchObject({ id: "jungle-60", rank: 1 });
+    expect(entry.candidates[0]).toMatchObject({ id: "base1-58", rank: 1 });
+    expect(entry.candidates[1]).toMatchObject({ id: "jungle-60", rank: 2 });
     expect(entry.expoGo).toBe(true);
     expect(entry.deviceModel).toBe("SM-A136U");
     expect(entry.gitSha).toBe("abc1234");
+    expect(entry.apiBaseUrl).toBe("https://api.pokesniper.app");
+    expect(entry.consentState).toBe("off");
+    expect(entry.answerSource).toBe("in-house");
     expect(entry.verdict).toBe("unscored");
+    expect(CARD_NUMBER_READABLE_MEANING).toMatch(/ocr_number_from_logs/);
+    expect(CARD_NUMBER_READABLE_MEANING).toMatch(/number_in_frame/);
   });
 
   it("treats a blank printed number as not readable", () => {
@@ -120,6 +141,7 @@ describe("scan QA log schema and export", () => {
     });
     expect(entry.cardNumberReadable).toBe(false);
     expect(entry.outcome).toBe("no_match");
+    expect(top1NumberMatches(entry)).toBe("n-a");
   });
 
   it("records error and offline-queued outcomes", () => {
@@ -132,11 +154,16 @@ describe("scan QA log schema and export", () => {
     ).toBe("error");
     expect(outcomeFromScan({ recognition: { ok: false, error: { code: "timeout" } } })).toBe("error");
     expect(
-      buildScanQaLogEntry({ outcome: "offline_queued", captureMethod: "camera_photo", device: DEVICE }).outcome,
-    ).toBe("offline_queued");
+      buildScanQaLogEntry({
+        outcome: "offline_queued",
+        captureMethod: "camera_photo",
+        queueId: "queue-1",
+        device: DEVICE,
+      }).queueId,
+    ).toBe("queue-1");
   });
 
-  it("upserts by scanId, scores a verdict, and exports CSV + JSON", () => {
+  it("upserts by scanId, scores a verdict, and exports template-ordered CSV oldest-first", () => {
     const first = buildScanQaLogEntry({
       id: "a",
       now: new Date("2026-12-17T15:00:00.000Z"),
@@ -144,7 +171,12 @@ describe("scan QA log schema and export", () => {
       latencyMs: 900,
       device: DEVICE,
     });
-    let file = upsertScanQaLogEntry(emptyScanQaLog(), first);
+    let file = upsertScanQaLogEntry(emptyScanQaLog(new Date("2026-12-17T15:00:00.000Z")), first);
+    file = {
+      ...file,
+      runId: "run_2026-12-17_test",
+      entries: file.entries.map((row) => ({ ...row, runId: "run_2026-12-17_test" })),
+    };
     file = upsertScanQaLogEntry(file, {
       ...first,
       id: "b",
@@ -155,6 +187,7 @@ describe("scan QA log schema and export", () => {
     expect(file.entries[0]?.id).toBe("a");
     expect(file.entries[0]?.confidence).toBe("Medium");
     expect(file.entries[0]?.latencyMs).toBe(900);
+    expect(file.entries[0]?.scanNo).toBe(1);
 
     file = applyScanQaVerdict(file, "a", {
       verdict: "wrong",
@@ -164,29 +197,59 @@ describe("scan QA log schema and export", () => {
     expect(file.entries[0]?.verdict).toBe("wrong");
     expect(file.entries[0]?.trueCard?.id).toBe("base1-4");
 
+    const later = buildScanQaLogEntry({
+      id: "c",
+      now: new Date("2026-12-17T15:01:00.000Z"),
+      scan: { ...identifiedScan(), scanId: "scan-2" },
+      device: DEVICE,
+    });
+    file = upsertScanQaLogEntry(file, { ...later, runId: file.runId });
+    expect(file.entries[0]?.scanId).toBe("scan-2");
+    expect(file.entries[0]?.scanNo).toBe(2);
+    expect(file.entries[1]?.scanNo).toBe(1);
+
+    expect(SCAN_QA_CSV_HEADER).toBe(TEMPLATE_HEADER);
+    expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(45);
     const csv = scanQaLogCsv(file.entries);
-    expect(csv.startsWith(SCAN_QA_CSV_HEADER)).toBe(true);
+    const lines = csv.split("\n");
+    expect(lines[0]).toBe(TEMPLATE_HEADER);
+    expect(lines[1]?.startsWith("run_2026-12-17_test,1,base1-58,")).toBe(true);
+    expect(lines[2]?.startsWith("run_2026-12-17_test,2,base1-58,")).toBe(true);
     expect(csv).toContain("base1-58");
     expect(csv).toContain("Charizard");
-    expect(csv).toContain("wrong");
-    expect(csv).toContain("true");
-    expect(csv).toContain("SM-A136U");
+    expect(csv).toContain("incorrect");
+    expect(csv).toContain("https://api.pokesniper.app");
+    expect(csv).toContain("in-app camera");
+    expect(csv).toContain("in-house");
+    expect(csv).toContain("ocr_number_from_logs");
+    for (const col of SCAN_QA_CSV_FORMULA_COLUMNS) {
+      expect(TEMPLATE_HEADER).toContain(col);
+    }
+    const dataLine = lines[1] ?? "";
+    const cells = dataLine.split(",");
+    expect(cells).toHaveLength(45);
+    expect(cells[40]).toBe("");
+    expect(cells[41]).toBe("");
+    expect(cells[42]).toBe("");
+    expect(cells[43]).toBe("");
 
     const quoted = scanQaLogCsv([
-      { ...first, predicted: { ...first.predicted, name: 'Pika "chu"' } },
+      { ...first, runId: "run_x", scanNo: 1, predicted: { ...first.predicted, name: 'Pika "chu"' } },
     ]);
     expect(quoted).toContain('"Pika ""chu"""');
 
     const accuracy = scanQaAccuracy(file.entries);
-    expect(accuracy).toMatchObject({ total: 1, scored: 1, correct: 0, wrong: 1, accuracyPct: 0 });
+    expect(accuracy).toMatchObject({ total: 2, scored: 1, correct: 0, wrong: 1, accuracyPct: 0 });
     const json = JSON.parse(scanQaLogJson(file, accuracy)) as {
       accuracy: { wrong: number };
       entries: ScanQaLogEntry[];
+      cardNumberReadableMeaning: string;
     };
     expect(json.accuracy.wrong).toBe(1);
     expect(json.entries[0]?.predicted.id).toBe("base1-58");
+    expect(json.cardNumberReadableMeaning).toContain("ocr_number_from_logs");
 
-    expect(parseScanQaLog(serializeScanQaLog(file)).entries[0]?.scanId).toBe("scan-1");
+    expect(parseScanQaLog(serializeScanQaLog(file)).entries[0]?.scanId).toBe("scan-2");
     expect(parseScanQaLog("not json").entries).toEqual([]);
     expect(trueCardFromNote("  Base Set 4 ")).toEqual({
       id: null,
@@ -211,6 +274,40 @@ describe("scan QA log schema and export", () => {
       accuracyPct: 50,
     });
     expect(scanQaAccuracy([]).accuracyPct).toBeNull();
+  });
+
+  it("does not let Confirm identity overwrite a manual Correct/Wrong verdict", () => {
+    expect(nextScanQaVerdict("correct", "wrong")).toBe("correct");
+    expect(nextScanQaVerdict("wrong", "correct")).toBe("wrong");
+    expect(nextScanQaVerdict("unscored", "correct")).toBe("correct");
+    const scored = buildScanQaLogEntry({ id: "a", scan: identifiedScan(), device: DEVICE });
+    const merged = mergeScanQaLogEntry({ ...scored, verdict: "wrong" }, { verdict: "correct", confidence: "High" });
+    expect(merged.verdict).toBe("wrong");
+    expect(merged.confidence).toBe("High");
+  });
+
+  it("upserts an offline-queued row by queueId so a replay logs once", () => {
+    const queued = buildScanQaLogEntry({
+      id: "offline-row",
+      outcome: "offline_queued",
+      queueId: "queue-9",
+      captureMethod: "camera_photo",
+      device: DEVICE,
+    });
+    let file = upsertScanQaLogEntry(emptyScanQaLog(), queued);
+    const identified = buildScanQaLogEntry({
+      id: "new-id",
+      scan: identifiedScan(),
+      queueId: "queue-9",
+      device: DEVICE,
+    });
+    file = upsertScanQaLogEntry(file, identified);
+    expect(file.entries).toHaveLength(1);
+    expect(file.entries[0]?.id).toBe("offline-row");
+    expect(file.entries[0]?.outcome).toBe("identified");
+    expect(file.entries[0]?.scanId).toBe("scan-1");
+    expect(file.entries[0]?.queueId).toBe("queue-9");
+    expect(file.entries[0]?.scanNo).toBe(1);
   });
 
   it("gates the QA surface on __DEV__ and caps the log", () => {
@@ -249,33 +346,46 @@ describe("Expo Go scan QA wiring", () => {
     const settings = readRepoFile("apps/mobile/app/settings.tsx");
     const layout = readRepoFile("apps/mobile/app/_layout.tsx");
     const wipe = readRepoFile("apps/mobile/lib/account-deletion.ts");
+    const config = readRepoFile("apps/mobile/app.config.ts");
+    const queue = readRepoFile("apps/mobile/lib/scan-queue.ts");
 
     expect(lib).toContain('from "expo-file-system"');
     expect(lib).toContain("SCAN_QA_LOG_FILE_NAME");
     expect(lib).toContain("Share.share");
     expect(lib).toContain("Clipboard.setStringAsync");
+    expect(lib).toContain("extraString(\"gitSha\")");
+    expect(lib).toContain("apiUrl()");
+    expect(lib).toContain("entry.verdict === \"correct\" || entry.verdict === \"wrong\"");
     expect(lib).not.toMatch(/requireNativeModule|cardflow-live-video|CardFlowLiveVideo/);
 
     expect(capture).toContain("recordScanQaFromScan");
     expect(capture).toContain("scanPictureSize");
     expect(capture).toContain("ANDROID_SCAN_CAMERA_RATIO");
+    expect(capture).toContain("EXPO_GO_CAPTURE_TWEAKS");
     expect(capture).toContain("useIsFocused");
-    expect(capture).toContain("skipProcessing");
+    expect(capture).not.toMatch(/skipProcessing\s*:/);
     expect(capture).toContain('from "expo-camera"');
     expect(capture).not.toMatch(/cardflow-live-video|CardFlowLiveVideo|requireNativeModule/);
+    expect(capture).toContain("queueId: queuedId");
 
     expect(confirm).toContain("ScanQaScoreBar");
     expect(confirm).toContain("isScanQaModeEnabled");
     expect(confirm).toContain("recordScanQaVerdict");
+    expect(confirm).toContain("findScanQaEntry(data.scan.scanId)");
+    expect(confirm).not.toContain("recordScanQaFromScan");
+
+    expect(queue).toContain("queueId: item.id");
 
     expect(screen).toContain("Export CSV");
     expect(screen).toContain("Export JSON");
     expect(screen).toContain("Clear log");
     expect(screen).toContain("isScanQaModeEnabled(__DEV__)");
+    expect(screen).toContain("<Redirect href=\"/(tabs)/collection\" />");
 
     expect(settings).toContain('router.push("/scan-qa-log")');
     expect(settings).toContain("{__DEV__ ?");
-    expect(layout).toContain('name="scan-qa-log"');
+    expect(layout).toMatch(/\{__DEV__ \? <Stack\.Screen name="scan-qa-log"/);
     expect(wipe).toContain("scan_qa_log:");
+    expect(config).toContain("gitSha: gitShaForExtra(process.env)");
   });
 });

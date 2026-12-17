@@ -2,14 +2,22 @@
  * Dev/QA scan session log. Pure helpers: persist, share, and device I/O live
  * in the Expo app. Production (`!__DEV__`) never shows this surface.
  *
- * Records predicted identity, confidence, whether the printed card number was
- * readable, QA verdicts, and enough device/app context to score a 100–150 card
- * physical test afterwards.
+ * Records predicted identity, confidence, OCR/predicted collector number, QA
+ * verdicts, and enough device/app context to paste into the Android card
+ * accuracy template after a 100–150 card physical test.
+ *
+ * `cardNumberReadable` means the OCR/predicted collector number is non-empty
+ * (`ocr_number_from_logs`). It is not visual `number_in_frame` or
+ * `number_legible_in_photo` — those stay blank for the tester.
  */
 
 export const SCAN_QA_LOG_SCHEMA_VERSION = 1;
 export const SCAN_QA_LOG_MAX_ENTRIES = 400;
 export const SCAN_QA_LOG_FILE_NAME = "scan-qa-log-v1.json";
+export const SCAN_QA_DEFAULT_SEGMENT = "physical";
+
+export const CARD_NUMBER_READABLE_MEANING =
+  "OCR/predicted collector number present (maps to ocr_number_from_logs / top1_number_matches). Not number_in_frame or number_legible_in_photo.";
 
 export const SCAN_QA_OUTCOMES = [
   "identified",
@@ -21,6 +29,12 @@ export type ScanQaOutcome = (typeof SCAN_QA_OUTCOMES)[number];
 
 export const SCAN_QA_VERDICTS = ["unscored", "correct", "wrong"] as const;
 export type ScanQaVerdict = (typeof SCAN_QA_VERDICTS)[number];
+
+export const SCAN_QA_CONSENT_STATES = ["on", "off", "unknown"] as const;
+export type ScanQaConsentState = (typeof SCAN_QA_CONSENT_STATES)[number];
+
+export const SCAN_QA_ANSWER_SOURCES = ["in-house", "CardSight", "unknown"] as const;
+export type ScanQaAnswerSource = (typeof SCAN_QA_ANSWER_SOURCES)[number];
 
 export interface ScanQaPredictedCard {
   id: string | null;
@@ -42,10 +56,25 @@ export interface ScanQaLogEntry {
   id: string;
   timestamp: string;
   scanId: string | null;
+  /** Offline queue item id. Flush upserts this row instead of inserting a second one. */
+  queueId: string | null;
+  runId: string;
+  scanNo: number;
+  segment: string;
+  consentState: ScanQaConsentState;
+  answerSource: ScanQaAnswerSource;
+  apiBaseUrl: string | null;
   outcome: ScanQaOutcome;
   predicted: ScanQaPredictedCard;
+  /** Top-1 tcgdex id (same as predicted.id). CSV `card_id`. */
+  cardId: string | null;
   confidence: string | null;
+  /**
+   * True when OCR/predicted collector number is non-empty.
+   * Maps to `ocr_number_from_logs` / `top1_number_matches`, not visual legibility.
+   */
   cardNumberReadable: boolean;
+  ocrNumber: string | null;
   candidates: ScanQaCandidate[];
   latencyMs: number | null;
   captureMethod: string | null;
@@ -67,6 +96,8 @@ export interface ScanQaLogEntry {
 
 export interface ScanQaLogFile {
   version: 1;
+  runId: string;
+  segment: string;
   entries: ScanQaLogEntry[];
 }
 
@@ -77,6 +108,11 @@ export interface ScanQaDeviceContext {
   appVersion: string | null;
   gitSha: string | null;
   expoGo: boolean;
+  apiBaseUrl?: string | null;
+  consentState?: ScanQaConsentState;
+  answerSource?: ScanQaAnswerSource;
+  runId?: string | null;
+  segment?: string | null;
 }
 
 export interface ScanQaScanSnapshot {
@@ -132,37 +168,63 @@ export interface ScanQaAccuracy {
   accuracyPct: number | null;
 }
 
-export const SCAN_QA_CSV_HEADER = [
-  "timestamp",
-  "scanId",
-  "outcome",
-  "predictedId",
-  "predictedName",
-  "predictedSet",
-  "predictedNumber",
-  "confidence",
-  "cardNumberReadable",
-  "verdict",
-  "trueCardId",
-  "trueCardName",
-  "trueCardSet",
-  "trueCardNumber",
-  "trueCardNote",
-  "candidates",
-  "latencyMs",
-  "captureMethod",
-  "mappingStatus",
-  "recognitionOk",
-  "recognitionCode",
-  "errorMessage",
-  "detectionCount",
+/** QA results template column order. Formula columns stay empty on export. */
+export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
+  "run_id",
+  "scan_no",
+  "card_id",
+  "segment",
+  "consent_state",
+  "answer_source",
+  "scan_time_pt",
+  "repeat",
   "platform",
-  "deviceModel",
-  "osVersion",
-  "appVersion",
-  "gitSha",
-  "expoGo",
-].join(",");
+  "truth_name",
+  "truth_set",
+  "truth_number",
+  "truth_printing",
+  "era",
+  "finish",
+  "condition",
+  "holder",
+  "similar_group",
+  "printed_number_legibility",
+  "lighting",
+  "capture_path",
+  "screen_moire",
+  "screen_state",
+  "confidence_word",
+  "top1_name",
+  "top1_set",
+  "top1_number",
+  "top1_variant_shown",
+  "top1_tcgdex_id",
+  "truth_in_candidates",
+  "printing_scored",
+  "outcome",
+  "number_in_frame",
+  "number_legible_in_photo",
+  "top1_number_matches",
+  "ocr_number_from_logs",
+  "latency_s",
+  "screenshot_file",
+  "bug_id",
+  "notes",
+  "counted",
+  "is_correct",
+  "is_correct_lenient",
+  "confident_wrong",
+  "api_base_url",
+] as const;
+
+export const SCAN_QA_CSV_FORMULA_COLUMNS = [
+  "counted",
+  "is_correct",
+  "is_correct_lenient",
+  "confident_wrong",
+] as const;
+
+export const SCAN_QA_CSV_HEADER = SCAN_QA_TEMPLATE_CSV_COLUMNS.join(",");
 
 const EMPTY_CARD: ScanQaPredictedCard = {
   id: null,
@@ -184,8 +246,18 @@ export function emptyScanQaPredictedCard(): ScanQaPredictedCard {
   return { ...EMPTY_CARD };
 }
 
-export function emptyScanQaLog(): ScanQaLogFile {
-  return { version: SCAN_QA_LOG_SCHEMA_VERSION, entries: [] };
+export function newScanQaRunId(now = new Date()): string {
+  const day = now.toISOString().slice(0, 10);
+  return `run_${day}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function emptyScanQaLog(now = new Date()): ScanQaLogFile {
+  return {
+    version: SCAN_QA_LOG_SCHEMA_VERSION,
+    runId: newScanQaRunId(now),
+    segment: SCAN_QA_DEFAULT_SEGMENT,
+    entries: [],
+  };
 }
 
 export function newScanQaLogId(now = Date.now()): string {
@@ -208,6 +280,18 @@ function asVerdict(value: unknown): ScanQaVerdict | null {
   return typeof value === "string" && (SCAN_QA_VERDICTS as readonly string[]).includes(value)
     ? (value as ScanQaVerdict)
     : null;
+}
+
+function asConsentState(value: unknown): ScanQaConsentState {
+  return typeof value === "string" && (SCAN_QA_CONSENT_STATES as readonly string[]).includes(value)
+    ? (value as ScanQaConsentState)
+    : "unknown";
+}
+
+function asAnswerSource(value: unknown): ScanQaAnswerSource {
+  return typeof value === "string" && (SCAN_QA_ANSWER_SOURCES as readonly string[]).includes(value)
+    ? (value as ScanQaAnswerSource)
+    : "unknown";
 }
 
 function asCard(raw: unknown): ScanQaPredictedCard | null {
@@ -248,15 +332,25 @@ function asEntry(raw: unknown): ScanQaLogEntry | null {
   if (!id || !timestamp || !outcome) return null;
   const predicted = asCard(row.predicted) ?? emptyScanQaPredictedCard();
   const trueCard = row.trueCard == null ? null : asCard(row.trueCard);
+  const scanNo = typeof row.scanNo === "number" && Number.isFinite(row.scanNo) ? Math.max(0, Math.round(row.scanNo)) : 0;
   return {
     schemaVersion: SCAN_QA_LOG_SCHEMA_VERSION,
     id,
     timestamp,
     scanId: asTrimmed(row.scanId),
+    queueId: asTrimmed(row.queueId),
+    runId: asTrimmed(row.runId) ?? "",
+    scanNo,
+    segment: asTrimmed(row.segment) ?? SCAN_QA_DEFAULT_SEGMENT,
+    consentState: asConsentState(row.consentState),
+    answerSource: asAnswerSource(row.answerSource),
+    apiBaseUrl: asTrimmed(row.apiBaseUrl),
     outcome,
     predicted,
+    cardId: asTrimmed(row.cardId) ?? predicted.id,
     confidence: asTrimmed(row.confidence),
     cardNumberReadable: row.cardNumberReadable === true,
+    ocrNumber: asTrimmed(row.ocrNumber),
     candidates: asCandidates(row.candidates),
     latencyMs: typeof row.latencyMs === "number" && Number.isFinite(row.latencyMs) ? Math.round(row.latencyMs) : null,
     captureMethod: asTrimmed(row.captureMethod),
@@ -285,9 +379,18 @@ export function parseScanQaLog(raw: string | null | undefined): ScanQaLogFile {
     if (parsed?.version !== SCAN_QA_LOG_SCHEMA_VERSION || !Array.isArray(parsed.entries)) {
       return emptyScanQaLog();
     }
+    const entries = parsed.entries.map(asEntry).filter((row): row is ScanQaLogEntry => row != null);
+    const runId = asTrimmed(parsed.runId) ?? entries[0]?.runId ?? newScanQaRunId();
+    const segment = asTrimmed(parsed.segment) ?? entries[0]?.segment ?? SCAN_QA_DEFAULT_SEGMENT;
     return {
       version: SCAN_QA_LOG_SCHEMA_VERSION,
-      entries: parsed.entries.map(asEntry).filter((row): row is ScanQaLogEntry => row != null),
+      runId,
+      segment,
+      entries: entries.map((row) => ({
+        ...row,
+        runId: row.runId || runId,
+        segment: row.segment || segment,
+      })),
     };
   } catch {
     return emptyScanQaLog();
@@ -297,46 +400,81 @@ export function parseScanQaLog(raw: string | null | undefined): ScanQaLogFile {
 export function serializeScanQaLog(file: ScanQaLogFile): string {
   return JSON.stringify({
     version: SCAN_QA_LOG_SCHEMA_VERSION,
+    runId: file.runId,
+    segment: file.segment,
     entries: file.entries.slice(0, SCAN_QA_LOG_MAX_ENTRIES),
   });
+}
+
+/** A manual Correct/Wrong verdict is never replaced by Confirm identity. */
+export function nextScanQaVerdict(existing: ScanQaVerdict, incoming?: ScanQaVerdict | null): ScanQaVerdict {
+  if (existing === "correct" || existing === "wrong") return existing;
+  if (incoming && incoming !== "unscored") return incoming;
+  return existing;
 }
 
 export function mergeScanQaLogEntry(
   existing: ScanQaLogEntry,
   incoming: Partial<ScanQaLogEntry>,
 ): ScanQaLogEntry {
-  const nextVerdict =
-    incoming.verdict && incoming.verdict !== "unscored" ? incoming.verdict : existing.verdict;
   return {
     ...existing,
     ...incoming,
     id: existing.id,
     timestamp: existing.timestamp,
     schemaVersion: SCAN_QA_LOG_SCHEMA_VERSION,
+    runId: existing.runId,
+    scanNo: existing.scanNo,
+    queueId: incoming.queueId ?? existing.queueId,
     predicted: incoming.predicted ?? existing.predicted,
+    cardId: incoming.cardId ?? incoming.predicted?.id ?? existing.cardId,
     candidates: incoming.candidates ?? existing.candidates,
     latencyMs: existing.latencyMs ?? incoming.latencyMs ?? null,
-    verdict: nextVerdict,
+    verdict: nextScanQaVerdict(existing.verdict, incoming.verdict),
     trueCard: incoming.trueCard !== undefined ? incoming.trueCard : existing.trueCard,
     trueCardNote: incoming.trueCardNote !== undefined ? incoming.trueCardNote : existing.trueCardNote,
   };
+}
+
+function matchingQaLogIndex(file: ScanQaLogFile, entry: ScanQaLogEntry): number {
+  return file.entries.findIndex(
+    (row) =>
+      row.id === entry.id ||
+      (entry.scanId != null && row.scanId === entry.scanId) ||
+      (entry.queueId != null && row.queueId === entry.queueId),
+  );
+}
+
+export function nextScanQaScanNo(file: ScanQaLogFile): number {
+  let max = 0;
+  for (const row of file.entries) {
+    if (row.scanNo > max) max = row.scanNo;
+  }
+  return max + 1;
 }
 
 export function upsertScanQaLogEntry(
   file: ScanQaLogFile,
   entry: ScanQaLogEntry,
 ): ScanQaLogFile {
-  const index = file.entries.findIndex(
-    (row) => row.id === entry.id || (entry.scanId != null && row.scanId === entry.scanId),
-  );
+  const index = matchingQaLogIndex(file, entry);
   if (index >= 0) {
     const entries = [...file.entries];
     entries[index] = mergeScanQaLogEntry(entries[index]!, entry);
-    return { version: SCAN_QA_LOG_SCHEMA_VERSION, entries };
+    return { version: SCAN_QA_LOG_SCHEMA_VERSION, runId: file.runId, segment: file.segment, entries };
   }
+  const scanNo = entry.scanNo > 0 ? entry.scanNo : nextScanQaScanNo(file);
+  const inserted: ScanQaLogEntry = {
+    ...entry,
+    runId: file.runId,
+    segment: entry.segment || file.segment,
+    scanNo,
+  };
   return {
     version: SCAN_QA_LOG_SCHEMA_VERSION,
-    entries: [entry, ...file.entries].slice(0, SCAN_QA_LOG_MAX_ENTRIES),
+    runId: file.runId,
+    segment: file.segment,
+    entries: [inserted, ...file.entries].slice(0, SCAN_QA_LOG_MAX_ENTRIES),
   };
 }
 
@@ -351,6 +489,8 @@ export function applyScanQaVerdict(
 ): ScanQaLogFile {
   return {
     version: SCAN_QA_LOG_SCHEMA_VERSION,
+    runId: file.runId,
+    segment: file.segment,
     entries: file.entries.map((row) =>
       row.id === id
         ? {
@@ -412,54 +552,165 @@ function csvLine(cells: Array<string | number | boolean | null>): string {
     .join(",");
 }
 
-function formatCandidates(candidates: readonly ScanQaCandidate[]): string {
-  return candidates
-    .map((row) => {
-      const label = [row.id, row.name, row.set, row.cardNumber].filter(Boolean).join(" ");
-      return `${row.rank}:${label}`;
-    })
-    .join(" | ");
+export function normalizeCollectorNumber(value: string | null | undefined): string | null {
+  const trimmed = asTrimmed(value);
+  if (!trimmed) return null;
+  const withoutSet = trimmed.split("/")[0]?.trim() ?? trimmed;
+  const stripped = withoutSet.replace(/^0+(?=\d)/, "");
+  return stripped.length > 0 ? stripped.toLowerCase() : null;
+}
+
+export function top1NumberMatches(entry: ScanQaLogEntry): "Y" | "N" | "n-a" {
+  const top1 = normalizeCollectorNumber(entry.predicted.cardNumber);
+  if (!top1) return "n-a";
+  const ocr = normalizeCollectorNumber(entry.ocrNumber);
+  if (!ocr) return "n-a";
+  return ocr === top1 ? "Y" : "N";
+}
+
+export function scanTimePt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} PT`;
+}
+
+export function capturePathLabel(method: string | null | undefined): string {
+  if (method === "camera_photo") return "in-app camera";
+  if (method === "manual_scan") return "library";
+  return asTrimmed(method) ?? "";
+}
+
+export function screenStateFromEntry(entry: ScanQaLogEntry): string {
+  const code = `${entry.recognitionCode ?? ""} ${entry.errorMessage ?? ""} ${entry.mappingStatus ?? ""}`;
+  if (entry.outcome === "error") {
+    if (/timeout/i.test(code)) return "timeout";
+    if (/rate.?limit|too many scans|429/i.test(code)) return "rate_limit";
+    return "error";
+  }
+  if (entry.outcome === "no_match") {
+    if (/unresolved_language|non.?english/i.test(code)) return "non_english";
+    if (/no_card/i.test(code)) return "no_card";
+    return "no_match";
+  }
+  if (entry.outcome === "offline_queued") return "";
+  if (entry.mappingStatus === "ambiguous") return "ambiguous";
+  if (entry.confidence === "High") return "high";
+  if (entry.confidence === "Medium" || entry.confidence === "Low") return "high";
+  return "high";
+}
+
+export function templateOutcome(entry: ScanQaLogEntry): string {
+  if (entry.verdict === "correct") return "correct";
+  if (entry.verdict === "wrong") return "incorrect";
+  if (entry.outcome === "no_match") return "no_match";
+  if (entry.outcome === "error") return "error";
+  return "";
+}
+
+export function truthInCandidates(entry: ScanQaLogEntry): string {
+  const truthId = entry.trueCard?.id;
+  if (!truthId) return "";
+  if (entry.predicted.id === truthId) return "Y";
+  return entry.candidates.some((row) => row.id === truthId) ? "Y" : "N";
+}
+
+export function consentStateFromGranted(granted: boolean | null | undefined): ScanQaConsentState {
+  if (granted === true) return "on";
+  if (granted === false) return "off";
+  return "unknown";
+}
+
+export function answerSourceFromConsent(consent: ScanQaConsentState): ScanQaAnswerSource {
+  return consent === "off" ? "in-house" : "unknown";
+}
+
+function oldestFirst(entries: readonly ScanQaLogEntry[]): ScanQaLogEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.scanNo !== b.scanNo) return a.scanNo - b.scanNo;
+    return a.timestamp.localeCompare(b.timestamp);
+  });
+}
+
+function templateRow(entry: ScanQaLogEntry): Array<string | number | boolean | null> {
+  const latencyS = entry.latencyMs == null ? "" : Math.round((entry.latencyMs / 1000) * 1000) / 1000;
+  return [
+    entry.runId,
+    entry.scanNo || "",
+    entry.cardId ?? entry.predicted.id,
+    entry.segment,
+    entry.consentState,
+    entry.answerSource,
+    scanTimePt(entry.timestamp),
+    "N",
+    entry.platform,
+    entry.trueCard?.name ?? "",
+    entry.trueCard?.set ?? "",
+    entry.trueCard?.cardNumber ?? "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    capturePathLabel(entry.captureMethod),
+    "",
+    screenStateFromEntry(entry),
+    entry.confidence ?? "",
+    entry.predicted.name ?? "",
+    entry.predicted.set ?? "",
+    entry.predicted.cardNumber ?? "",
+    "",
+    entry.predicted.id ?? "",
+    truthInCandidates(entry),
+    "",
+    templateOutcome(entry),
+    "",
+    "",
+    top1NumberMatches(entry),
+    entry.ocrNumber ?? "",
+    latencyS,
+    "",
+    "",
+    entry.trueCardNote ?? "",
+    "",
+    "",
+    "",
+    "",
+    entry.apiBaseUrl ?? "",
+  ];
 }
 
 export function scanQaLogCsv(entries: readonly ScanQaLogEntry[]): string {
-  const lines = entries.map((row) =>
-    csvLine([
-      row.timestamp,
-      row.scanId,
-      row.outcome,
-      row.predicted.id,
-      row.predicted.name,
-      row.predicted.set,
-      row.predicted.cardNumber,
-      row.confidence,
-      row.cardNumberReadable,
-      row.verdict,
-      row.trueCard?.id ?? null,
-      row.trueCard?.name ?? null,
-      row.trueCard?.set ?? null,
-      row.trueCard?.cardNumber ?? null,
-      row.trueCardNote,
-      formatCandidates(row.candidates),
-      row.latencyMs,
-      row.captureMethod,
-      row.mappingStatus,
-      row.recognitionOk,
-      row.recognitionCode,
-      row.errorMessage,
-      row.detectionCount,
-      row.platform,
-      row.deviceModel,
-      row.osVersion,
-      row.appVersion,
-      row.gitSha,
-      row.expoGo,
-    ]),
-  );
+  const lines = oldestFirst(entries).map((row) => csvLine(templateRow(row)));
   return [SCAN_QA_CSV_HEADER, ...lines].join("\n");
 }
 
 export function scanQaLogJson(file: ScanQaLogFile, accuracy: ScanQaAccuracy): string {
-  return JSON.stringify({ version: file.version, accuracy, entries: file.entries }, null, 2);
+  return JSON.stringify(
+    {
+      version: file.version,
+      runId: file.runId,
+      segment: file.segment,
+      cardNumberReadableMeaning: CARD_NUMBER_READABLE_MEANING,
+      accuracy,
+      entries: oldestFirst(file.entries),
+    },
+    null,
+    2,
+  );
 }
 
 function predictedFromScan(scan: ScanQaScanSnapshot): ScanQaPredictedCard {
@@ -493,25 +744,42 @@ function predictedFromScan(scan: ScanQaScanSnapshot): ScanQaPredictedCard {
   return emptyScanQaPredictedCard();
 }
 
+function candidateFromPredicted(predicted: ScanQaPredictedCard): ScanQaCandidate | null {
+  if (!predicted.id && !predicted.name && !predicted.set && !predicted.cardNumber) return null;
+  return {
+    id: predicted.id,
+    name: predicted.name,
+    set: predicted.set,
+    cardNumber: predicted.cardNumber,
+    rank: 1,
+  };
+}
+
 function candidatesFromScan(scan: ScanQaScanSnapshot): ScanQaCandidate[] {
+  const predicted = predictedFromScan(scan);
   const mapped = scan.mapping?.candidates ?? [];
-  if (mapped.length > 0) {
-    return mapped.slice(0, 8).map((card, index) => ({
-      id: asTrimmed(card.tcgdexId),
-      name: asTrimmed(card.name),
-      set: asTrimmed(card.setName),
-      cardNumber: asTrimmed(card.localId),
-      rank: index + 1,
-    }));
-  }
-  const detectionCandidates = scan.recognition?.detections?.[0]?.candidates ?? [];
-  return detectionCandidates.slice(0, 8).map((card, index) => ({
-    id: asTrimmed(card.vendorCardId),
-    name: asTrimmed(card.name),
-    set: asTrimmed(card.setName),
-    cardNumber: asTrimmed(card.number),
-    rank: index + 1,
-  }));
+  const rest =
+    mapped.length > 0
+      ? mapped.map((card) => ({
+          id: asTrimmed(card.tcgdexId),
+          name: asTrimmed(card.name),
+          set: asTrimmed(card.setName),
+          cardNumber: asTrimmed(card.localId),
+          rank: 0,
+        }))
+      : (scan.recognition?.detections?.[0]?.candidates ?? []).map((card) => ({
+          id: asTrimmed(card.vendorCardId),
+          name: asTrimmed(card.name),
+          set: asTrimmed(card.setName),
+          cardNumber: asTrimmed(card.number),
+          rank: 0,
+        }));
+  const head = candidateFromPredicted(predicted);
+  const withoutDup = head?.id ? rest.filter((row) => row.id !== head.id) : rest;
+  return [head, ...withoutDup]
+    .filter((row): row is ScanQaCandidate => row != null)
+    .map((row, index) => ({ ...row, rank: index + 1 }))
+    .slice(0, 8);
 }
 
 export function outcomeFromScan(scan: ScanQaScanSnapshot): ScanQaOutcome {
@@ -532,22 +800,33 @@ export function buildScanQaLogEntry(input: {
   latencyMs?: number | null;
   captureMethod?: string | null;
   errorMessage?: string | null;
+  queueId?: string | null;
   device: ScanQaDeviceContext;
 }): ScanQaLogEntry {
   const scan = input.scan ?? null;
   const predicted = scan ? predictedFromScan(scan) : emptyScanQaPredictedCard();
-  const detectionNumber = scan?.recognition?.detections?.[0]?.number;
-  const cardNumber = predicted.cardNumber ?? asTrimmed(detectionNumber);
+  const ocrNumber = asTrimmed(scan?.recognition?.detections?.[0]?.number);
+  const cardNumber = predicted.cardNumber ?? ocrNumber;
   const outcome = input.outcome ?? (scan ? outcomeFromScan(scan) : "error");
+  const consentState = input.device.consentState ?? "unknown";
   return {
     schemaVersion: SCAN_QA_LOG_SCHEMA_VERSION,
     id: input.id ?? newScanQaLogId(input.now?.getTime()),
     timestamp: (input.now ?? new Date()).toISOString(),
     scanId: asTrimmed(scan?.scanId),
+    queueId: asTrimmed(input.queueId),
+    runId: asTrimmed(input.device.runId) ?? "",
+    scanNo: 0,
+    segment: asTrimmed(input.device.segment) ?? SCAN_QA_DEFAULT_SEGMENT,
+    consentState,
+    answerSource: input.device.answerSource ?? answerSourceFromConsent(consentState),
+    apiBaseUrl: asTrimmed(input.device.apiBaseUrl),
     outcome,
     predicted,
+    cardId: predicted.id,
     confidence: asTrimmed(scan?.mapping?.confidence) ?? asTrimmed(scan?.recognition?.detections?.[0]?.confidence),
     cardNumberReadable: isCardNumberReadable(cardNumber),
+    ocrNumber,
     candidates: scan ? candidatesFromScan(scan) : [],
     latencyMs: typeof input.latencyMs === "number" && Number.isFinite(input.latencyMs)
       ? Math.max(0, Math.round(input.latencyMs))

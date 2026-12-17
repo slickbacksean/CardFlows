@@ -52,6 +52,7 @@ Repeat for `preview`, and for `development` if wanted. `apps/mobile/.env.example
 | `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TEMPORAL_VOTING` | Multi-frame temporal voting: averages per-frame similarities + best frame's score across hold (`=1`). Research shows +4.5pp on streams, +10pp on eBay. | all | off |
 | `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT` | Bulk livestream price snapshot (`=1`) | development, preview (**enforced**: production fails). Default **off** — TCGplayer on-device cache is under Policy review. | off |
 | `EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TCGPLAYER_LINK` | HUD link-out “See prices on TCGplayer” (`=1`) | all | off |
+| `EXPO_PUBLIC_DEV_API_VIA_METRO` | Opt-in: Expo Go on a phone uses Metro `:8081` (local API). Physical accuracy tests must set `EXPO_PUBLIC_API_URL=https://api.pokesniper.app` and leave this unset. | development, preview (**enforced**: a production build fails) | off: never rewrite to Metro; an unset API URL never silently tests a local API |
 
 ## API env (staging and production)
 - **`CARD_FLOW_ULTRALYTICS_AGPL_ACCEPTED` must stay unset** on the staging and production API until Sean makes the license decision (Ultralytics YOLO is AGPL-3.0). While it's unset, live-video YOLO is off and the weights are never loaded.

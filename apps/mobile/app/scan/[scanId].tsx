@@ -38,7 +38,6 @@ import {
   findScanQaEntry,
   isScanQaModeOn,
   noteForTrueCard,
-  recordScanQaFromScan,
   recordScanQaVerdict,
   scoreScanQaFromConfirm,
 } from "@/lib/scan-qa-log";
@@ -82,7 +81,6 @@ export default function ScanScreen() {
         if (cancelled) return;
         setScan(data.scan);
         if (isScanQaModeOn()) {
-          recordScanQaFromScan({ scan: data.scan, captureMethod: data.scan.captureMethod });
           setQaEntry(findScanQaEntry(data.scan.scanId));
         }
         trackEvent("candidates_shown", {

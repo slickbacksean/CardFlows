@@ -74,6 +74,7 @@ export function apiUrl(): string {
     isPhysical: isPhysicalRuntime(),
     defaultUrl: defaultApiUrl(),
     metroHost: metroHost(),
+    allowMetroDevApi: process.env.EXPO_PUBLIC_DEV_API_VIA_METRO === "1",
   });
 }
 

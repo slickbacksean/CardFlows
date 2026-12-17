@@ -10,8 +10,10 @@ import * as Device from "expo-device";
 import { File, Paths } from "expo-file-system";
 import {
   SCAN_QA_LOG_FILE_NAME,
+  answerSourceFromConsent,
   applyScanQaVerdict as applyVerdict,
   buildScanQaLogEntry,
+  consentStateFromGranted,
   emptyScanQaLog,
   isScanQaModeEnabled,
   parseScanQaLog,
@@ -22,6 +24,7 @@ import {
   trueCardFromCanonical,
   trueCardFromNote,
   upsertScanQaLogEntry,
+  type ScanQaConsentState,
   type ScanQaDeviceContext,
   type ScanQaLogEntry,
   type ScanQaLogFile,
@@ -30,6 +33,8 @@ import {
   type ScanQaScanSnapshot,
   type ScanQaVerdict,
 } from "@cardflow/shared";
+import { apiUrl } from "./api";
+import { peekCardSightConsent } from "./cardsight-consent";
 import { isExpoGoRuntime } from "./runtime-host";
 
 let state: ScanQaLogFile | null = null;
@@ -66,7 +71,13 @@ function extraString(key: string): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
+function consentForQa(): ScanQaConsentState {
+  return consentStateFromGranted(peekCardSightConsent()?.granted);
+}
+
 export function scanQaDeviceContext(): ScanQaDeviceContext {
+  const consentState = consentForQa();
+  const file = load();
   return {
     platform: Platform.OS,
     deviceModel: Device.modelName ?? Device.modelId ?? null,
@@ -74,6 +85,11 @@ export function scanQaDeviceContext(): ScanQaDeviceContext {
     appVersion: Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? null,
     gitSha: extraString("gitSha"),
     expoGo: isExpoGoRuntime(),
+    apiBaseUrl: apiUrl(),
+    consentState,
+    answerSource: answerSourceFromConsent(consentState),
+    runId: file.runId,
+    segment: file.segment,
   };
 }
 
@@ -99,6 +115,7 @@ export function recordScanQaFromScan(input: {
   latencyMs?: number | null;
   captureMethod?: string | null;
   outcome?: ScanQaOutcome;
+  queueId?: string | null;
 }): ScanQaLogEntry | null {
   if (!isScanQaModeOn()) return null;
   const entry = buildScanQaLogEntry({
@@ -106,10 +123,11 @@ export function recordScanQaFromScan(input: {
     latencyMs: input.latencyMs,
     captureMethod: input.captureMethod,
     outcome: input.outcome,
+    queueId: input.queueId,
     device: scanQaDeviceContext(),
   });
   save(upsertScanQaLogEntry(load(), entry));
-  return load().entries.find((row) => row.scanId === entry.scanId || row.id === entry.id) ?? entry;
+  return load().entries.find((row) => row.scanId === entry.scanId || row.queueId === entry.queueId || row.id === entry.id) ?? entry;
 }
 
 export function recordScanQaError(input: {
@@ -131,11 +149,13 @@ export function recordScanQaError(input: {
 
 export function recordScanQaOffline(input: {
   captureMethod?: string | null;
+  queueId?: string | null;
 }): ScanQaLogEntry | null {
   if (!isScanQaModeOn()) return null;
   const entry = buildScanQaLogEntry({
     outcome: "offline_queued",
     captureMethod: input.captureMethod,
+    queueId: input.queueId,
     device: scanQaDeviceContext(),
   });
   save(upsertScanQaLogEntry(load(), entry));
@@ -169,6 +189,7 @@ export function scoreScanQaFromConfirm(input: {
 }): void {
   const entry = findScanQaEntry(input.scanId);
   if (!entry) return;
+  if (entry.verdict === "correct" || entry.verdict === "wrong") return;
   const confirmedId = input.confirmed.tcgdexId ?? null;
   const correct = Boolean(input.predictedId && confirmedId && input.predictedId === confirmedId);
   recordScanQaVerdict({

@@ -21,6 +21,7 @@ import {
   recordScanQaOffline,
   useScanQaLog,
 } from "@/lib/scan-qa-log";
+import { isExpoGoRuntime } from "@/lib/runtime-host";
 import { trackScanStarted } from "@/lib/product-events";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -51,6 +52,8 @@ import { colors, space } from "@/lib/theme";
 
 const IS_NATIVE = Platform.OS === "ios" || Platform.OS === "android";
 const STILL_PHOTO = { quality: 1, imageType: "jpg" as const };
+/** 4:3 + ~1920 cap only in Expo Go. Production keeps main's capture (orientation unchanged). */
+const EXPO_GO_CAPTURE_TWEAKS = __DEV__ && isExpoGoRuntime();
 
 export default function CaptureScreen() {
   const router = useRouter();
@@ -84,7 +87,8 @@ export default function CaptureScreen() {
     !isDenied &&
     permission?.granted === true &&
     !cameraMountFailed;
-  const waitingForCamera = showLivePreview && (!cameraReady || !pictureSizeResolved);
+  const waitingForCamera =
+    showLivePreview && (!cameraReady || (EXPO_GO_CAPTURE_TWEAKS && !pictureSizeResolved));
   const shutterDisabled = isSubmitting || permissionLoading || waitingForCamera;
   const cameraLive = showLivePreview;
   const [cameraLiveSeen, setCameraLiveSeen] = useState(cameraLive);
@@ -109,6 +113,12 @@ export default function CaptureScreen() {
   }
 
   async function onCameraReady() {
+    if (!EXPO_GO_CAPTURE_TWEAKS) {
+      setPictureSize(undefined);
+      setPictureSizeResolved(true);
+      setCameraReady(true);
+      return;
+    }
     let size: string | undefined;
     try {
       const sizes = (await cameraRef.current?.getAvailablePictureSizesAsync()) ?? [];
@@ -162,14 +172,17 @@ export default function CaptureScreen() {
       });
     } catch (caught) {
       // P1-10: offline → keep the still and match it when the phone is back online.
-      if (
-        uploadUri &&
-        isOfflineScanError(caught) &&
-        queueOfflineScan({ imageUri: uploadUri, mimeType: uploadMime ?? "image/jpeg", captureMethod })
-      ) {
-        recordScanQaOffline({ captureMethod });
-        router.replace("/(tabs)/collection");
-        return;
+      if (uploadUri && isOfflineScanError(caught)) {
+        const queuedId = queueOfflineScan({
+          imageUri: uploadUri,
+          mimeType: uploadMime ?? "image/jpeg",
+          captureMethod,
+        });
+        if (queuedId) {
+          recordScanQaOffline({ captureMethod, queueId: queuedId });
+          router.replace("/(tabs)/collection");
+          return;
+        }
       }
       recordScanQaError({
         captureMethod,
@@ -456,12 +469,7 @@ function scanFailureMessage(caught: unknown, fallback: string): string {
 
 async function takeStillPhoto(camera: CameraView | null): Promise<string | null> {
   if (!camera) return null;
-  const photo = await camera.takePictureAsync({
-    ...STILL_PHOTO,
-    quality: Platform.OS === "android" ? 0.8 : STILL_PHOTO.quality,
-    skipProcessing: Platform.OS === "android",
-    shutterSound: false,
-  });
+  const photo = await camera.takePictureAsync(STILL_PHOTO);
   return photo?.uri ?? null;
 }
 
@@ -508,8 +516,8 @@ function CameraSurface({
             mute
             onCameraReady={onCameraReady}
             onMountError={onMountError}
-            pictureSize={pictureSize}
-            ratio={Platform.OS === "android" ? ANDROID_SCAN_CAMERA_RATIO : undefined}
+            pictureSize={EXPO_GO_CAPTURE_TWEAKS ? pictureSize : undefined}
+            ratio={EXPO_GO_CAPTURE_TWEAKS && Platform.OS === "android" ? ANDROID_SCAN_CAMERA_RATIO : undefined}
             style={StyleSheet.absoluteFill}
           />
         ) : null}

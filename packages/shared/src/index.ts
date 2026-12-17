@@ -617,7 +617,7 @@ export {
   cardFlowHttpErrorMessage,
   cardFlowUnreachableMessage,
 } from "./cardflow-http-error";
-export { isLoopbackOrLanHost, metroDevApiUrl, releaseApiUrlProblem, resolveClientApiUrl, ReleaseApiUrlError, RELEASE_API_URL_ERROR_COPY } from "./client-api-url";
+export { isLoopbackOrLanHost, isMetroDevApiEnabled, metroDevApiUrl, releaseApiUrlProblem, resolveClientApiUrl, ReleaseApiUrlError, RELEASE_API_URL_ERROR_COPY } from "./client-api-url";
 export type { ClientApiUrlInput, ReleaseApiUrlProblem } from "./client-api-url";
 export {
   PHOTO_PREGRADE_SOURCE,
@@ -820,31 +820,49 @@ export {
   type PickedGradeStill,
 } from "./grade-still";
 export {
+  CARD_NUMBER_READABLE_MEANING,
+  SCAN_QA_CSV_FORMULA_COLUMNS,
   SCAN_QA_CSV_HEADER,
+  SCAN_QA_DEFAULT_SEGMENT,
   SCAN_QA_LOG_FILE_NAME,
   SCAN_QA_LOG_MAX_ENTRIES,
   SCAN_QA_LOG_SCHEMA_VERSION,
+  SCAN_QA_TEMPLATE_CSV_COLUMNS,
+  answerSourceFromConsent,
   applyScanQaVerdict,
   buildScanQaLogEntry,
+  capturePathLabel,
+  consentStateFromGranted,
   emptyScanQaLog,
   emptyScanQaPredictedCard,
   isCardNumberReadable,
   isScanQaModeEnabled,
   mergeScanQaLogEntry,
   newScanQaLogId,
+  newScanQaRunId,
+  nextScanQaScanNo,
+  nextScanQaVerdict,
+  normalizeCollectorNumber,
   outcomeFromScan,
   parseScanQaLog,
   scanQaAccuracy,
   scanQaLogCsv,
   scanQaLogJson,
+  scanTimePt,
+  screenStateFromEntry,
   serializeScanQaLog,
+  templateOutcome,
+  top1NumberMatches,
   trueCardFromCanonical,
   trueCardFromNote,
+  truthInCandidates,
   upsertScanQaLogEntry,
 } from "./scan-qa-log";
 export type {
   ScanQaAccuracy,
+  ScanQaAnswerSource,
   ScanQaCandidate,
+  ScanQaConsentState,
   ScanQaDeviceContext,
   ScanQaLogEntry,
   ScanQaLogFile,
