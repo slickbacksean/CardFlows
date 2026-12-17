@@ -15,7 +15,11 @@ import {
   SCAN_QA_TEMPLATE_CAPTURE_PATHS,
   SCAN_QA_TEMPLATE_CSV_COLUMNS,
   SCAN_QA_TEMPLATE_OUTCOMES,
+  SCAN_QA_TEMPLATE_PLATFORMS,
   SCAN_QA_TEMPLATE_SEGMENTS,
+  asTemplatePlatform,
+  asTemplateSegment,
+  csvPlatform,
   applyScanQaVerdict,
   buildScanQaLogEntry,
   emptyScanQaLog,
@@ -43,8 +47,18 @@ function readRepoFile(relativePath: string): string {
   return readFileSync(path.join(repoRoot, relativePath), "utf8");
 }
 
-const TEMPLATE_HEADER =
-  "run_id,scan_no,card_id,segment,consent_state,answer_source,scan_time_pt,repeat,platform,truth_name,truth_set,truth_number,truth_printing,era,finish,condition,holder,similar_group,printed_number_legibility,lighting,capture_path,screen_moire,screen_state,confidence_word,top1_name,top1_set,top1_number,top1_variant_shown,top1_tcgdex_id,truth_in_candidates,printing_scored,outcome,number_in_frame,number_legible_in_photo,top1_number_matches,ocr_number_from_logs,latency_s,screenshot_file,bug_id,notes,api_base_url";
+const TEMPLATE_CSV_PATH = "qa/android-card-accuracy-results-template.csv";
+
+function excelColumnLetter(index1: number): string {
+  let n = index1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
 
 const DEVICE: ScanQaDeviceContext = {
   platform: "android",
@@ -130,6 +144,51 @@ describe("scan QA log schema and export", () => {
     expect(entry.verdict).toBe("unscored");
     expect(CARD_NUMBER_READABLE_MEANING).toMatch(/ocr_number_from_logs/);
     expect(CARD_NUMBER_READABLE_MEANING).toMatch(/number_in_frame/);
+  });
+
+  it("matches the Android accuracy template header with api_base_url at AS", () => {
+    const templateHeader = readRepoFile(TEMPLATE_CSV_PATH).split(/\r?\n/)[0] ?? "";
+    const templateCols = templateHeader.split(",");
+    expect(SCAN_QA_CSV_HEADER).toBe(templateHeader);
+    expect([...SCAN_QA_TEMPLATE_CSV_COLUMNS]).toEqual(templateCols);
+    expect(templateCols).toHaveLength(45);
+    expect(excelColumnLetter(templateCols.indexOf("counted") + 1)).toBe("AO");
+    expect(excelColumnLetter(templateCols.indexOf("is_correct") + 1)).toBe("AP");
+    expect(excelColumnLetter(templateCols.indexOf("is_correct_lenient") + 1)).toBe("AQ");
+    expect(excelColumnLetter(templateCols.indexOf("confident_wrong") + 1)).toBe("AR");
+    expect(excelColumnLetter(templateCols.indexOf("api_base_url") + 1)).toBe("AS");
+    expect(templateCols.slice(40, 45)).toEqual([...SCAN_QA_CSV_FORMULA_COLUMNS, "api_base_url"]);
+
+    const entry = buildScanQaLogEntry({
+      id: "col-check",
+      now: new Date("2026-12-17T15:00:00.000Z"),
+      scan: identifiedScan(),
+      device: DEVICE,
+    });
+    const cells = (scanQaLogCsv([entry]).split("\n")[1] ?? "").split(",");
+    expect(cells).toHaveLength(45);
+    expect(cells[3]).toBe("physical");
+    expect(cells[8]).toBe("physical");
+    for (const col of SCAN_QA_CSV_FORMULA_COLUMNS) {
+      expect(cells[templateCols.indexOf(col)]).toBe("");
+    }
+    expect(cells[templateCols.indexOf("api_base_url")]).toBe("https://api.pokesniper.app");
+  });
+
+  it("keeps segment physical|livestream_screen and platform physical|whatnot|ebay_live", () => {
+    expect(asTemplateSegment("physical")).toBe("physical");
+    expect(asTemplateSegment("livestream_screen")).toBe("livestream_screen");
+    expect(asTemplateSegment("whatnot")).toBe("physical");
+    expect(asTemplateSegment("ebay_live")).toBe("physical");
+    expect(asTemplatePlatform("physical")).toBe("physical");
+    expect(asTemplatePlatform("whatnot")).toBe("whatnot");
+    expect(asTemplatePlatform("ebay_live")).toBe("ebay_live");
+    expect(asTemplatePlatform("livestream_screen")).toBe("physical");
+    const physical = buildScanQaLogEntry({ scan: identifiedScan(), device: DEVICE });
+    expect(physical.segment).toBe("physical");
+    expect(csvPlatform(physical)).toBe("physical");
+    expect(csvPlatform({ ...physical, segment: "whatnot" })).toBe("whatnot");
+    expect(asTemplateSegment("whatnot")).not.toBe("whatnot");
   });
 
   it("compares top1_number_matches to tester truth, not OCR vs prediction", () => {
@@ -231,9 +290,11 @@ describe("scan QA log schema and export", () => {
     expect(file.entries[0]?.scanNo).toBe(2);
     expect(file.entries[1]?.scanNo).toBe(1);
 
-    expect(SCAN_QA_CSV_HEADER).toBe(TEMPLATE_HEADER);
-    expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(41);
-    expect(SCAN_QA_TEMPLATE_SEGMENTS).toEqual(["physical", "whatnot", "ebay_live"]);
+    const templateHeader = readRepoFile(TEMPLATE_CSV_PATH).split(/\r?\n/)[0] ?? "";
+    expect(SCAN_QA_CSV_HEADER).toBe(templateHeader);
+    expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(45);
+    expect(SCAN_QA_TEMPLATE_SEGMENTS).toEqual(["physical", "livestream_screen"]);
+    expect(SCAN_QA_TEMPLATE_PLATFORMS).toEqual(["physical", "whatnot", "ebay_live"]);
     expect(SCAN_QA_TEMPLATE_CAPTURE_PATHS).toEqual(["camera", "library"]);
     expect(SCAN_QA_TEMPLATE_OUTCOMES).toEqual([
       "correct",
@@ -245,7 +306,7 @@ describe("scan QA log schema and export", () => {
     ]);
     const csv = scanQaLogCsv(file.entries);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe(TEMPLATE_HEADER);
+    expect(lines[0]).toBe(templateHeader);
     expect(lines[1]?.startsWith("run_2026-12-17_test,1,,physical,")).toBe(true);
     expect(lines[2]?.startsWith("run_2026-12-17_test,2,,physical,")).toBe(true);
     expect(csv).toContain("base1-58");
@@ -257,12 +318,15 @@ describe("scan QA log schema and export", () => {
     expect(csv).toContain("in-house");
     expect(csv).toContain("ocr_number_from_logs");
     expect(csv).not.toMatch(/,android,/);
+    expect(csv).not.toContain("whatnot");
+    expect(csv).not.toContain("ebay_live");
+    expect(csv).not.toContain("livestream_screen");
     for (const col of SCAN_QA_CSV_FORMULA_COLUMNS) {
-      expect(TEMPLATE_HEADER).not.toContain(col);
+      expect(templateHeader).toContain(col);
     }
     const dataLine = lines[1] ?? "";
     const cells = dataLine.split(",");
-    expect(cells).toHaveLength(41);
+    expect(cells).toHaveLength(45);
     expect(cells[2]).toBe("");
     expect(cells[3]).toBe("physical");
     expect(cells[8]).toBe("physical");
@@ -272,7 +336,11 @@ describe("scan QA log schema and export", () => {
     expect(cells[20]).toBe("camera");
     expect(cells[28]).toBe("base1-58");
     expect(cells[34]).toBe("N");
-    expect(cells[40]).toBe("https://api.pokesniper.app");
+    expect(cells[40]).toBe("");
+    expect(cells[41]).toBe("");
+    expect(cells[42]).toBe("");
+    expect(cells[43]).toBe("");
+    expect(cells[44]).toBe("https://api.pokesniper.app");
     expect((lines[2] ?? "").split(",")[34]).toBe("n-a");
 
     const quoted = scanQaLogCsv([

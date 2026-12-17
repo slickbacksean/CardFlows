@@ -18,9 +18,13 @@ export const SCAN_QA_LOG_FILE_NAME = "scan-qa-log-v1.json";
 export const CARD_NUMBER_READABLE_MEANING =
   "OCR/predicted collector number present (maps to ocr_number_from_logs). Not number_in_frame or number_legible_in_photo. top1_number_matches compares top-1 number to the tester's truth_number, not OCR vs prediction.";
 
-export const SCAN_QA_TEMPLATE_SEGMENTS = ["physical", "whatnot", "ebay_live"] as const;
+export const SCAN_QA_TEMPLATE_SEGMENTS = ["physical", "livestream_screen"] as const;
 export type ScanQaTemplateSegment = (typeof SCAN_QA_TEMPLATE_SEGMENTS)[number];
 export const SCAN_QA_DEFAULT_SEGMENT: ScanQaTemplateSegment = "physical";
+
+export const SCAN_QA_TEMPLATE_PLATFORMS = ["physical", "whatnot", "ebay_live"] as const;
+export type ScanQaTemplatePlatform = (typeof SCAN_QA_TEMPLATE_PLATFORMS)[number];
+export const SCAN_QA_DEFAULT_PLATFORM: ScanQaTemplatePlatform = "physical";
 
 export const SCAN_QA_TEMPLATE_CAPTURE_PATHS = ["camera", "library"] as const;
 export type ScanQaTemplateCapturePath = (typeof SCAN_QA_TEMPLATE_CAPTURE_PATHS)[number];
@@ -184,7 +188,7 @@ export interface ScanQaAccuracy {
   accuracyPct: number | null;
 }
 
-/** QA results template column order. Formula columns are omitted (the sheet owns them). */
+/** QA results template column order. Formula columns are empty placeholders so api_base_url is AS. */
 export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "run_id",
   "scan_no",
@@ -226,10 +230,14 @@ export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "screenshot_file",
   "bug_id",
   "notes",
+  "counted",
+  "is_correct",
+  "is_correct_lenient",
+  "confident_wrong",
   "api_base_url",
 ] as const;
 
-/** Left on the spreadsheet. Not exported. */
+/** Spreadsheet formula columns. Exported as empty cells (AO–AR) so they do not overwrite the sheet. */
 export const SCAN_QA_CSV_FORMULA_COLUMNS = [
   "counted",
   "is_correct",
@@ -311,6 +319,21 @@ export function asTemplateSegment(value: unknown): ScanQaTemplateSegment {
   return typeof value === "string" && (SCAN_QA_TEMPLATE_SEGMENTS as readonly string[]).includes(value)
     ? (value as ScanQaTemplateSegment)
     : SCAN_QA_DEFAULT_SEGMENT;
+}
+
+export function asTemplatePlatform(value: unknown): ScanQaTemplatePlatform {
+  return typeof value === "string" && (SCAN_QA_TEMPLATE_PLATFORMS as readonly string[]).includes(value)
+    ? (value as ScanQaTemplatePlatform)
+    : SCAN_QA_DEFAULT_PLATFORM;
+}
+
+/** Venue for CSV `platform`. whatnot / ebay_live never go in `segment`. */
+export function csvPlatform(entry: ScanQaLogEntry): ScanQaTemplatePlatform {
+  return asTemplatePlatform(
+    (SCAN_QA_TEMPLATE_PLATFORMS as readonly string[]).includes(entry.segment)
+      ? entry.segment
+      : SCAN_QA_DEFAULT_PLATFORM,
+  );
 }
 
 function asCard(raw: unknown): ScanQaPredictedCard | null {
@@ -662,17 +685,16 @@ function oldestFirst(entries: readonly ScanQaLogEntry[]): ScanQaLogEntry[] {
 
 function templateRow(entry: ScanQaLogEntry): Array<string | number | boolean | null> {
   const latencyS = entry.latencyMs == null ? "" : Math.round((entry.latencyMs / 1000) * 1000) / 1000;
-  const segment = asTemplateSegment(entry.segment);
   return [
     entry.runId,
     entry.scanNo || "",
     "",
-    segment,
+    asTemplateSegment(entry.segment),
     entry.consentState,
     entry.answerSource,
     scanTimePt(entry.timestamp),
     "N",
-    segment,
+    csvPlatform(entry),
     "",
     "",
     "",
@@ -704,6 +726,10 @@ function templateRow(entry: ScanQaLogEntry): Array<string | number | boolean | n
     "",
     "",
     entry.trueCardNote ?? "",
+    "",
+    "",
+    "",
+    "",
     entry.apiBaseUrl ?? "",
   ];
 }
