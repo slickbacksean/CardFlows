@@ -101,7 +101,9 @@ export function isRetryableStatus(status: number | null): boolean {
  *
  * Confident means ok, at least one detection, every detection confidence
  * "High", and none matchLevel "ambiguous". No match, Medium/Low/null, or an
- * ambiguous margin is not confident. The runner-up margin is not on this
+ * ambiguous margin is not confident. A multi-card still that resolved only
+ * some detected boxes includes an unresolved detection, so this gate stays
+ * closed and CardSight may run once. The runner-up margin is not on this
  * result; the sidecar already applied it before emitting High.
  */
 export const IN_HOUSE_SCAN_CONFIDENCE_GATE = {
@@ -146,8 +148,30 @@ const CARDSIGHT_NEVER_SENT_CODES = new Set([
   "EPROTO",
 ]);
 
+/**
+ * Whole tokens only. A bare `CERT_` prefix used to match vendor text that
+ * arrived after the request was sent. Handshake failures stay in the list;
+ * reset, pipe, and read timeouts do not.
+ */
 const CARDSIGHT_NEVER_SENT_MESSAGE =
-  /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EAI_NONAME|ENETUNREACH|EHOSTUNREACH|getaddrinfo|CERT_|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|self-signed certificate|ERR_TLS|SSL routines|UND_ERR_CONNECT_TIMEOUT/i;
+  /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EAI_NONAME|ENODATA|ENETUNREACH|EHOSTUNREACH|EADDRNOTAVAIL|getaddrinfo|UND_ERR_CONNECT_TIMEOUT|ERR_TLS_CERT_ALTNAME_INVALID|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT(?:_LOCALLY)?|CERT_HAS_EXPIRED|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|ERR_SSL_WRONG_VERSION_NUMBER|self-signed certificate|self signed certificate|unable to verify the first certificate|unable to get local issuer certificate|ERR_TLS|SSL routines|EPROTO)\b/i;
+
+/** A response-path failure. Refunding these would under-count the 750 cap. */
+const CARDSIGHT_POST_SEND_CODES = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "ECONNABORTED",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_ABORTED",
+  "UND_ERR_REQ_TIMEOUT",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+const CARDSIGHT_POST_SEND_MESSAGE =
+  /\b(?:ECONNRESET|EPIPE|ETIMEDOUT|ECONNABORTED|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|UND_ERR_SOCKET|socket hang up)\b/i;
 
 function walkErrorObjects(error: unknown, visit: (value: object) => void, seen = new Set<unknown>()): void {
   if (!error || typeof error !== "object" || seen.has(error)) return;
@@ -160,16 +184,36 @@ function walkErrorObjects(error: unknown, visit: (value: object) => void, seen =
   }
 }
 
-/** True only when this failure clearly happened before the request was sent. */
+function errorLooksPostSend(value: object): boolean {
+  const record = value as { code?: unknown; message?: unknown; name?: unknown };
+  if (record.name === "AbortError" || record.name === "TimeoutError") return true;
+  if (typeof record.code === "string" && CARDSIGHT_POST_SEND_CODES.has(record.code)) return true;
+  return typeof record.message === "string" && CARDSIGHT_POST_SEND_MESSAGE.test(record.message);
+}
+
+function errorLooksNeverSent(value: object): boolean {
+  const record = value as { code?: unknown; message?: unknown };
+  if (typeof record.code === "string" && CARDSIGHT_NEVER_SENT_CODES.has(record.code)) return true;
+  return typeof record.message === "string" && CARDSIGHT_NEVER_SENT_MESSAGE.test(record.message);
+}
+
+/**
+ * True only when this failure clearly happened before the request was sent.
+ * A post-send signal anywhere in the chain wins, so a reset whose message
+ * also mentions DNS or a certificate is still counted against the cap.
+ */
 export function cardSightRequestNeverSent(error: unknown): boolean {
   let neverSent = false;
+  let postSend = false;
   walkErrorObjects(error, (value) => {
-    const record = value as { code?: unknown; message?: unknown };
-    if (typeof record.code === "string" && CARDSIGHT_NEVER_SENT_CODES.has(record.code)) neverSent = true;
-    if (typeof record.message === "string" && CARDSIGHT_NEVER_SENT_MESSAGE.test(record.message)) neverSent = true;
+    if (errorLooksPostSend(value)) postSend = true;
+    if (errorLooksNeverSent(value)) neverSent = true;
   });
+  if (postSend) return false;
   if (neverSent) return true;
-  return typeof error === "string" && CARDSIGHT_NEVER_SENT_MESSAGE.test(error);
+  if (typeof error !== "string") return false;
+  if (CARDSIGHT_POST_SEND_MESSAGE.test(error)) return false;
+  return CARDSIGHT_NEVER_SENT_MESSAGE.test(error);
 }
 
 /** Per-user slot is refunded only when CardSight was never contacted. */

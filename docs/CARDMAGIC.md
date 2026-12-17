@@ -35,7 +35,7 @@ CARD_FLOW_CARDMAGIC_ID_RESERVE=     # calls reserved for card ID; default 600 wh
 CARD_FLOW_ALERT_WEBHOOK_URL=        # optional Slack webhook for ops alerts (including ~80% budget)
 ```
 
-CardMagic and identify share one CardSight plan counter (`vendor_quota_usage` provider `cardsight`).
+CardMagic and identify share one CardSight plan counter (`vendor_quota_usage` provider `cardsight`). If CardMagic throws during grade detect, a never-sent request is refunded and the local crop finder still runs. A throw after the request was sent keeps the slot and still falls through to that local finder.
 
 - **Card ID** may use the whole monthly cap (hard stop at the cap).
 - **CardMagic** may run only while `used < cap − reserve`. With the free-plan defaults (cap 750, reserve 600) that means CardMagic stops once total calls hit 150 for the month; ID can continue up to 750. When the reserve floor is hit, detect logs `reason=id_reserve` and uses the local card finder.

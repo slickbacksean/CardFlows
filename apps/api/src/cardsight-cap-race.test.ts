@@ -157,4 +157,36 @@ describe("CardSight per-user cap is atomic under concurrent scans", () => {
     expect(cardSight.calls).toHaveLength(2);
     store.close();
   });
+
+  it("concurrent scans that never reached CardSight refund every reserved slot", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const cardSight = spy("cardsight", async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      inFlight -= 1;
+      return {
+        ok: false,
+        provider: "cardsight",
+        detections: [],
+        error: { code: "PROVIDER_UNREACHABLE", message: "down", retryable: true },
+      } as never;
+    });
+    const { app, store } = open({
+      cap: 2,
+      cardSight: cardSight.provider,
+      now: () => new Date("2026-10-20T12:00:00.000Z"),
+    });
+    await consent(app);
+    await Promise.all(Array.from({ length: 8 }, () => scan(app)));
+    expect(cardSight.calls.length).toBeLessThanOrEqual(2);
+    expect(cardSight.calls.length).toBeGreaterThan(0);
+    expect(maxInFlight).toBeLessThanOrEqual(2);
+    expect(store.consents.monthlyUse(await userId(app), "2026-10")).toBe(0);
+    await scan(app);
+    expect(cardSight.calls.length).toBeGreaterThan(1);
+    expect(store.consents.monthlyUse(await userId(app), "2026-10")).toBe(0);
+    store.close();
+  });
 });

@@ -30,7 +30,7 @@ import {
   type SocialTokenVerifier,
 } from "./social-auth";
 import type { CardMagicClient } from "./cardmagic-adapter";
-import { cardMagicCornersToExtraShots, tryCardMagicForGrade, type GradeCropPath } from "./grade-cardmagic";
+import { cardMagicCornersToExtraShots, tryCardMagicForGrade, type GradeCardMagicAttempt, type GradeCropPath } from "./grade-cardmagic";
 import { canCardMagicUseBudget, consumeCardSightBudget, releaseCardSightBudget } from "./cardsight-budget";
 import {
   cardSightFailureCode,
@@ -559,6 +559,8 @@ export interface CreateAppOptions {
    * `identityCropJpeg` is present; pHash remains the fallback. Never Gemini.
    */
   liveIdentityOpenclip?: LiveIdentityOpenclipClient | null;
+  /** Tests: still-photo detector. Production builds one from env inside the scan. */
+  stillDetector?: ObbDetector;
   /**
    * Debug-only per-stage livestream timing (log lines + GET /v1/livestream/timing).
    * Defaults to `CARD_FLOW_LIVESTREAM_TIMING=1`; off unless set, including production.
@@ -905,6 +907,7 @@ export function createApp(
   );
   const livestreamIdentityIndex = options.livestreamIdentityIndex ?? null;
   const liveIdentityOpenclip = options.liveIdentityOpenclip ?? null;
+  const stillDetector = options.stillDetector;
   const livestreamTiming =
     options.livestreamTiming ?? process.env.CARD_FLOW_LIVESTREAM_TIMING?.trim() === "1";
   const livestreamTimingLog = createLiveScanTimingLog(500);
@@ -3135,6 +3138,7 @@ export function createApp(
             fallback: recognitionProvider,
             openclip: liveIdentityOpenclip,
             catalog,
+            detector: stillDetector,
           });
         // Policy Reviewer (Oct 17): CardSight only for an account that attested 18+ AND has
         // current consent. Guests never (cap 0 too), whatever consent they send.
@@ -3159,33 +3163,40 @@ export function createApp(
         // the request never reached CardSight. A throw is logged and swallowed: the
         // scan returns the in-house answer, or a low-confidence not-sure result.
         // Global budget is reserved inside the adapter the same way.
-        const runLive = cardSight
-          ? async () => {
-              const local = await runLocal();
-              if (inHouseScanIsConfident(local)) return local;
-              if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return local;
-              try {
-                const vendor = await cardSight.identifyCard(identifyRequest);
-                if (vendor.ok && vendor.detections.length > 0) return vendor;
-                const refunded = cardSightReservationRefunds(vendor);
-                if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
-                logCardSightScanFallback({ code: vendor.error?.code ?? "NO_MATCH", refunded });
-                return recognitionAfterCardSightMiss(local);
-              } catch (error) {
-                const refunded = cardSightRequestNeverSent(error);
-                if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
-                logCardSightScanFallback({ code: cardSightFailureCode(error), refunded });
-                return recognitionAfterCardSightMiss(local);
-              }
-            }
-          : runLocal;
-        recognition = recognitionCache
-          ? await recognitionCache.getOrIdentify(
-              { bytes: identify.image, mimeType: identify.mimeType },
-              cardSight ? `cardsight+${recognitionProvider.name}` : recognitionProvider.name,
-              runLive,
-            )
-          : await runLive();
+        const runVendor = async (local: CardFlowNormalizedRecognitionResult) => {
+          if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return local;
+          try {
+            const vendor = await cardSight!.identifyCard(identifyRequest);
+            if (vendor.ok && vendor.detections.length > 0) return vendor;
+            const refunded = cardSightReservationRefunds(vendor);
+            if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+            logCardSightScanFallback({ code: vendor.error?.code ?? "NO_MATCH", refunded });
+            return recognitionAfterCardSightMiss(local);
+          } catch (error) {
+            const refunded = cardSightRequestNeverSent(error);
+            if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+            logCardSightScanFallback({ code: cardSightFailureCode(error), refunded });
+            return recognitionAfterCardSightMiss(local);
+          }
+        };
+        // In-house is cached on its own key and always resolved before any
+        // CardSight answer. The vendor cache is consulted only after the
+        // in-house gate fails, so a stored CardSight hit cannot skip the matcher.
+        const scanImage = { bytes: identify.image, mimeType: identify.mimeType };
+        const local = recognitionCache
+          ? await recognitionCache.getOrIdentify(scanImage, recognitionProvider.name, runLocal)
+          : await runLocal();
+        if (!cardSight || inHouseScanIsConfident(local)) {
+          recognition = local;
+        } else {
+          recognition = recognitionCache
+            ? await recognitionCache.getOrIdentify(
+                scanImage,
+                `cardsight+${recognitionProvider.name}`,
+                () => runVendor(local),
+              )
+            : await runVendor(local);
+        }
       } else {
         const identifyRequest: IdentifyCardRequest = {
           image: identify.image,
@@ -3726,7 +3737,9 @@ export function createApp(
       const monthKey = cardSightMonthKey(now());
       const userCap = isGuestUserId(userId) ? CARDSIGHT_GUEST_MONTHLY_CAP : cardSightUserCaps.signedIn;
       // Sean (Oct 18): CardMagic for saved grade photos when enabled + consented; else local finder.
-      const magic = await tryCardMagicForGrade({
+      let magic: GradeCardMagicAttempt;
+      try {
+        magic = await tryCardMagicForGrade({
         gate: {
           client: cardMagic,
           mayCall:
@@ -3767,6 +3780,14 @@ export function createApp(
         still: parsed.still,
         side: parsed.side,
       });
+      } catch (error) {
+        // Refund already happened inside tryCardMagicForGrade for a request
+        // that never left. A throw must not skip the local card finder.
+        console.info(
+          `grade-cardmagic side=${parsed.side} path=local reason=throw refunded=${cardSightRequestNeverSent(error)}`,
+        );
+        magic = { path: "local", reason: "error" };
+      }
       let cropPath: GradeCropPath = "local";
       let stillForStage = parsed.still;
       let result;

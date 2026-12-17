@@ -5,7 +5,7 @@ import {
   DEFAULT_INVITED_USER_ID,
 } from "@cardflow/shared";
 import { createApp } from "./app";
-import { createCardMagicClient } from "./cardmagic-adapter";
+import { createCardMagicClient, type CardMagicClient } from "./cardmagic-adapter";
 import { createMemoryStore } from "./store";
 import type { CardgradingRunner } from "./cardgrading-run";
 
@@ -229,5 +229,48 @@ describe("CardMagic ID reserve + global budget", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(localCalls).toHaveLength(0);
     expect(store.getVendorQuotaUsage("cardsight", "2026-10")).toBe(1);
+  });
+
+  it("a CardMagic throw refunds a never-sent call and still runs the local finder", async () => {
+    const store = createMemoryStore();
+    store.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-18T00:00:00.000Z");
+    const localCalls: unknown[] = [];
+    const client = {
+      async process() {
+        throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" });
+      },
+    } as unknown as CardMagicClient;
+    const app = createApp(store, {
+      cardMagic: client,
+      cardgrading: localRunner(localCalls),
+      gradeQuota: false,
+      now: () => new Date("2026-10-18T12:00:00.000Z"),
+    });
+    await grantConsent(app);
+    const refused = await detect(app);
+    expect(refused.status).toBe(200);
+    expect(refused.body.cropPath).toBe("local");
+    expect(localCalls).toHaveLength(1);
+    expect(store.consents.monthlyUse(DEFAULT_INVITED_USER_ID, "2026-10")).toBe(0);
+
+    const keptStore = createMemoryStore();
+    keptStore.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-18T00:00:00.000Z");
+    const keptCalls: unknown[] = [];
+    const keptApp = createApp(keptStore, {
+      cardMagic: {
+        async process() {
+          throw new Error("socket hang up after the upload");
+        },
+      } as unknown as CardMagicClient,
+      cardgrading: localRunner(keptCalls),
+      gradeQuota: false,
+      now: () => new Date("2026-10-18T12:00:00.000Z"),
+    });
+    await grantConsent(keptApp);
+    const kept = await detect(keptApp);
+    expect(kept.status).toBe(200);
+    expect(kept.body.cropPath).toBe("local");
+    expect(keptCalls).toHaveLength(1);
+    expect(keptStore.consents.monthlyUse(DEFAULT_INVITED_USER_ID, "2026-10")).toBe(1);
   });
 });

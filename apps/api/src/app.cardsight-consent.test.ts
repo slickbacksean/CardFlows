@@ -421,7 +421,7 @@ describe("Backend review: recognition cache and fallbacks", () => {
     await scan(app);
     await scan(app);
     expect(cardSight.calls).toHaveLength(1);
-    expect(local.calls).toHaveLength(1);
+    expect(local.calls).toHaveLength(2);
     await consent(app, { granted: false });
     await scan(app);
     expect(cardSight.calls).toHaveLength(1);

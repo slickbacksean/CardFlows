@@ -169,6 +169,10 @@ describe("P1-05 CardSight adapter (recorded responses)", () => {
     expect(dnsResult.error?.code).toBe("PROVIDER_UNREACHABLE");
     expect(dnsRelease).toHaveBeenCalledTimes(1);
     expect(cardSightRequestNeverSent(Object.assign(new Error("reset"), { code: "ECONNRESET" }))).toBe(false);
+    expect(cardSightRequestNeverSent(new Error("read ECONNRESET after getaddrinfo ENOTFOUND"))).toBe(false);
+    expect(cardSightRequestNeverSent(new Error("upstream body mentioned CERT_HAS_EXPIRED then ETIMEDOUT"))).toBe(false);
+    expect(cardSightRequestNeverSent(new Error("self signed certificate"))).toBe(true);
+    expect(cardSightRequestNeverSent(new Error("certificate catalog updated"))).toBe(false);
   });
 
   it("retries a connection that never reached CardSight under the same reservation", async () => {
