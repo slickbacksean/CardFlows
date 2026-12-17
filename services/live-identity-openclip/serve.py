@@ -439,6 +439,7 @@ def _router_ocr_text(ocr: str | None, name: str | None, names: str | None) -> st
 
 
 def _en_top_score(payload: dict[str, Any]) -> dict[str, float] | None:
+  """English catalog top-1 only. JA and ZH catalogs are not loaded in this process."""
   similarity = payload.get("similarity")
   if isinstance(similarity, bool) or not isinstance(similarity, (int, float)):
     return None

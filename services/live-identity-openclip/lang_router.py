@@ -31,6 +31,10 @@ HANZI_JA_MARGIN = 0.02
 LATIN_EN_FLOOR = 0.35
 LATIN_BEST_OVER_EN = 0.08
 LATIN_BEST_OVER_OTHER = 0.05
+# Character rule (Dec 17 train-side retune): minimum hanzi characters in the OCR
+# text before the hanzi-without-kana branch applies. 1 = PR 133 behaviour.
+# Override with LANG_ROUTER_MIN_HANZI.
+MIN_HANZI_FOR_HANZI_BRANCH = 1
 
 ZH_HANS_ID_PREFIX = "zh-Hans_"
 ZH_TW_ID_PREFIX = "zh-tw_"
@@ -190,6 +194,7 @@ class LangRouterConfig:
     latin_en_floor: float = LATIN_EN_FLOOR
     latin_best_over_en: float = LATIN_BEST_OVER_EN
     latin_best_over_other: float = LATIN_BEST_OVER_OTHER
+    min_hanzi_for_hanzi_branch: int = MIN_HANZI_FOR_HANZI_BRANCH
 
 
 def _env_float(src: Mapping[str, str], key: str, default: float) -> float:
@@ -205,6 +210,17 @@ def _env_float(src: Mapping[str, str], key: str, default: float) -> float:
     return value
 
 
+def _env_int(src: Mapping[str, str], key: str, default: int) -> int:
+    raw = str(src.get(key, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value >= 1 else default
+
+
 def load_config(env: Mapping[str, str] | None = None) -> LangRouterConfig:
     src = os.environ if env is None else env
     return LangRouterConfig(
@@ -212,6 +228,7 @@ def load_config(env: Mapping[str, str] | None = None) -> LangRouterConfig:
         latin_en_floor=_env_float(src, "LANG_ROUTER_LATIN_EN_FLOOR", LATIN_EN_FLOOR),
         latin_best_over_en=_env_float(src, "LANG_ROUTER_LATIN_BEST_OVER_EN", LATIN_BEST_OVER_EN),
         latin_best_over_other=_env_float(src, "LANG_ROUTER_LATIN_BEST_OVER_OTHER", LATIN_BEST_OVER_OTHER),
+        min_hanzi_for_hanzi_branch=_env_int(src, "LANG_ROUTER_MIN_HANZI", MIN_HANZI_FOR_HANZI_BRANCH),
     )
 
 
@@ -222,19 +239,24 @@ def lang_router_v2_enabled(env: Mapping[str, str] | None = None) -> bool:
     return raw in _ON_VALUES
 
 
-def baseline_route(ocr_text: str | None) -> tuple[str, str]:
-    """Kana -> JA. Hanzi without kana -> ZH. Otherwise EN."""
+def baseline_route(ocr_text: str | None, min_hanzi: int = 1) -> tuple[str, str]:
+    """Kana -> JA. Hanzi without kana -> ZH. Otherwise EN.
+
+    min_hanzi (default 1) is the number of hanzi characters required before the
+    hanzi-without-kana branch applies. With the default the result is identical
+    to PR 133. The kana rule itself is unchanged.
+    """
     has_kana = False
-    has_hanzi = False
+    hanzi_count = 0
     for ch in ocr_text or "":
         if _is_kana(ch):
             has_kana = True
             break
         if _is_hanzi(ch):
-            has_hanzi = True
+            hanzi_count += 1
     if has_kana:
         return "ja", REASON_CONTAINS_KANA
-    if has_hanzi:
+    if hanzi_count >= max(1, int(min_hanzi)):
         return "zh", REASON_HANZI_WITHOUT_KANA
     return "en", REASON_DEFAULT_LATIN
 
@@ -316,7 +338,10 @@ def route_card_language(
     """
     active = config if config is not None else load_config(env)
     on = lang_router_v2_enabled(env) if enabled is None else bool(enabled)
-    base = baseline_route(ocr_text)
+    # Flag off keeps the PR 133 baseline exactly; the character rule applies only when v2 is on.
+    base = baseline_route(
+        ocr_text, active.min_hanzi_for_hanzi_branch if on else 1
+    )
     if not on:
         result = base
     elif base[1] == REASON_HANZI_WITHOUT_KANA:

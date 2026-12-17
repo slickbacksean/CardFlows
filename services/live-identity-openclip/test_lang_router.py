@@ -36,6 +36,7 @@ from lang_router import (  # noqa: E402
     LATIN_BEST_OVER_EN,
     LATIN_BEST_OVER_OTHER,
     LATIN_EN_FLOOR,
+    MIN_HANZI_FOR_HANZI_BRANCH,
     REASON_CONTAINS_KANA,
     REASON_DEFAULT_LATIN,
     REASON_HANZI_JA_WINS,
@@ -257,6 +258,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.latin_en_floor, LATIN_EN_FLOOR)
         self.assertEqual(config.latin_best_over_en, LATIN_BEST_OVER_EN)
         self.assertEqual(config.latin_best_over_other, LATIN_BEST_OVER_OTHER)
+        self.assertEqual(config.min_hanzi_for_hanzi_branch, MIN_HANZI_FOR_HANZI_BRANCH)
+        self.assertEqual(MIN_HANZI_FOR_HANZI_BRANCH, 1)
+        self.assertEqual(
+            (HANZI_JA_MARGIN, LATIN_EN_FLOOR, LATIN_BEST_OVER_EN, LATIN_BEST_OVER_OTHER),
+            (0.02, 0.35, 0.08, 0.05),
+        )
 
     def test_invalid_env_keeps_default(self):
         config = load_config({"LANG_ROUTER_HANZI_JA_MARGIN": "nope", "LANG_ROUTER_LATIN_EN_FLOOR": "nan"})
@@ -274,6 +281,62 @@ class ConfigTests(unittest.TestCase):
             route_card_language("皮卡丘", scores, enabled=True, config=LangRouterConfig()),
             ("ja", REASON_HANZI_JA_WINS),
         )
+
+
+class MinHanziTests(unittest.TestCase):
+    def test_default_matches_existing_baseline(self):
+        samples = ["ピカチュウ", "皮卡丘", "皮", "Pikachu", "皮カ", "", None]
+        score_sets = [
+            None,
+            {"en": 0.10, "ja": 0.90, "zh": 0.10},
+            {"en": 0.90, "ja": 0.10, "zh": 0.10},
+            {"ja": 0.50, "zh": 0.48},
+        ]
+        for text in samples:
+            self.assertEqual(baseline_route(text), baseline_route(text, 1))
+            for scores in score_sets:
+                with self.subTest(text=text, scores=scores):
+                    self.assertEqual(
+                        route_card_language(text, scores, enabled=True, env={}),
+                        route_card_language(text, scores, enabled=True, config=LangRouterConfig()),
+                    )
+                    self.assertEqual(
+                        route_card_language(text, scores, enabled=False, env={"LANG_ROUTER_MIN_HANZI": "4"}),
+                        baseline_route(text),
+                    )
+
+    def test_min_hanzi_2_single_stray_stays_en_when_v2_on(self):
+        env = {"LANG_ROUTER_V2": "1", "LANG_ROUTER_MIN_HANZI": "2"}
+        self.assertEqual(load_config(env).min_hanzi_for_hanzi_branch, 2)
+        stray = route_card_language("米", {"en": 0.90, "ja": 0.99, "zh": 0.10}, env=env)
+        self.assertEqual(stray, ("en", REASON_LATIN_EN_GE_FLOOR))
+        self.assertEqual(route_card_language("米", None, env=env), ("en", REASON_DEFAULT_LATIN))
+        # Two hanzi still enter the hanzi branch.
+        self.assertEqual(
+            route_card_language("皮卡", {"ja": 0.10, "zh": 0.80}, env=env),
+            ("zh", REASON_HANZI_KEEP_ZH),
+        )
+        # Kana still wins before the count.
+        self.assertEqual(
+            route_card_language("米ピ", {"en": 0.99, "ja": 0.01, "zh": 0.01}, env=env)[0],
+            "ja",
+        )
+
+    def test_flag_off_ignores_min_hanzi(self):
+        env = {"LANG_ROUTER_V2": "0", "LANG_ROUTER_MIN_HANZI": "2"}
+        self.assertEqual(route_card_language("皮", env=env), ("zh", REASON_HANZI_WITHOUT_KANA))
+        self.assertEqual(route_card_language("皮", env=env), baseline_route("皮"))
+        configured = LangRouterConfig(min_hanzi_for_hanzi_branch=2)
+        self.assertEqual(
+            route_card_language("皮", enabled=False, config=configured),
+            ("zh", REASON_HANZI_WITHOUT_KANA),
+        )
+
+    def test_invalid_min_hanzi_falls_back_to_1(self):
+        for raw in ("0", "-3", "nope", "1.5", "nan", ""):
+            config = load_config({"LANG_ROUTER_MIN_HANZI": raw})
+            self.assertEqual(config.min_hanzi_for_hanzi_branch, 1, raw)
+        self.assertEqual(load_config({}).min_hanzi_for_hanzi_branch, 1)
 
 
 class ScriptPreferenceTests(unittest.TestCase):
@@ -696,6 +759,85 @@ class ServeWireTests(unittest.TestCase):
             # Both live return sites go through the same flag guard.
             source = (ROOT / "serve.py").read_text()
             self.assertEqual(source.count("return JSONResponse(_apply_lang_router("), 2)
+        finally:
+            sys.modules.pop("serve", None)
+            for name in stubbed:
+                sys.modules.pop(name, None)
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def test_live_wiring_score_rules_and_flag_off(self):
+        """serve.py forwards only the English top-1.
+
+        With v2 on, a Latin or hanzi crop whose JA/ZH scores would leave English
+        stays on the baseline, because those scores are not passed. With v2 off,
+        the payload is returned as-is and the router is not called. The same
+        texts do take the score branch when en, ja, and zh are all present.
+        """
+        try:
+            import numpy  # noqa: F401
+            from PIL import Image  # noqa: F401
+            import cv2  # noqa: F401
+        except ImportError as exc:
+            self.skipTest(f"sidecar import deps missing: {exc}")
+
+        keys = ("LANG_ROUTER_V2", "LANG_SCRIPT_OCR_V5", "LIVE_IDENTITY_INDEX", "LIVE_IDENTITY_TOKEN")
+        saved_env = {key: os.environ.get(key) for key in keys}
+        stubbed: list[str] = []
+        for key in ("LANG_ROUTER_V2", "LANG_SCRIPT_OCR_V5", "LIVE_IDENTITY_TOKEN"):
+            os.environ.pop(key, None)
+        os.environ["LIVE_IDENTITY_INDEX"] = "/no/such/live-identity-index"
+        try:
+            stubbed = _install_sidecar_import_stubs()
+            sys.modules.pop("serve", None)
+            import serve
+
+            payload = _payload("base1-58", 0.10)
+            self.assertFalse(lang_router_v2_enabled())
+            calls: list[dict] = []
+
+            def _spy(body, text, **kwargs):
+                calls.append({"text": text, "scores": kwargs.get("scores")})
+                return apply_language_route(body, text, **kwargs)
+
+            serve.apply_language_route = _spy
+            untouched = serve._apply_lang_router(payload, "Pikachu", None, None, None)
+            self.assertIs(untouched, payload)
+            self.assertEqual(calls, [])
+            self.assertEqual(serve._en_top_score(payload), {"en": 0.10})
+            self.assertEqual(set(serve._en_top_score(payload)), {"en"})
+
+            os.environ["LANG_ROUTER_V2"] = "1"
+            self.assertTrue(lang_router_v2_enabled())
+            latin = serve._apply_lang_router(dict(payload), "Pikachu", None, None, None)
+            hanzi = serve._apply_lang_router(dict(payload), "皮卡丘", None, None, None)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0]["scores"], {"en": 0.10})
+            self.assertEqual(calls[1]["scores"], {"en": 0.10})
+            self.assertEqual(latin["tcgdexId"], "base1-58")
+            self.assertNotIn("lang", latin)
+            self.assertEqual(hanzi["tcgdexId"], "base1-58")
+            # Missing ja/zh keeps the baseline. Full scores take the score branch.
+            self.assertEqual(
+                route_card_language("Pikachu", calls[0]["scores"], enabled=True),
+                ("en", REASON_DEFAULT_LATIN),
+            )
+            self.assertEqual(
+                route_card_language("皮卡丘", calls[1]["scores"], enabled=True),
+                ("zh", REASON_HANZI_WITHOUT_KANA),
+            )
+            full = {"en": 0.10, "ja": 0.90, "zh": 0.10}
+            self.assertEqual(
+                route_card_language("Pikachu", full, enabled=True),
+                ("ja", REASON_LATIN_BEST_SEPARATED),
+            )
+            self.assertEqual(
+                route_card_language("皮卡丘", full, enabled=True),
+                ("ja", REASON_HANZI_JA_WINS),
+            )
         finally:
             sys.modules.pop("serve", None)
             for name in stubbed:
