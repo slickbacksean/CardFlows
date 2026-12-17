@@ -617,7 +617,7 @@ export {
   cardFlowHttpErrorMessage,
   cardFlowUnreachableMessage,
 } from "./cardflow-http-error";
-export { isLoopbackOrLanHost, releaseApiUrlProblem, resolveClientApiUrl, ReleaseApiUrlError, RELEASE_API_URL_ERROR_COPY } from "./client-api-url";
+export { isLoopbackOrLanHost, metroDevApiUrl, releaseApiUrlProblem, resolveClientApiUrl, ReleaseApiUrlError, RELEASE_API_URL_ERROR_COPY } from "./client-api-url";
 export type { ClientApiUrlInput, ReleaseApiUrlProblem } from "./client-api-url";
 export {
   PHOTO_PREGRADE_SOURCE,
@@ -804,18 +804,55 @@ export {
   shareCardVisibleCopy,
 } from "./share-card-copy";
 export {
+  ANDROID_SCAN_CAMERA_RATIO,
   GRADE_STILL_MAX_LONG_EDGE_PX,
   GRADE_STILL_MIN_SHORT_SIDE_PX,
   GRADE_STILL_TOO_LARGE_COPY,
   GRADE_STILL_TOO_SMALL_COPY,
   GRADE_UPLOAD_EXPIRED_COPY,
+  SCAN_STILL_MAX_LONG_EDGE_PX,
   gradeStillPixelRatio,
   gradeStillResizeAction,
   largestPictureSize,
   scaleToLongEdge,
+  scanPictureSize,
   stillFromCameraCapture,
   type PickedGradeStill,
 } from "./grade-still";
+export {
+  SCAN_QA_CSV_HEADER,
+  SCAN_QA_LOG_FILE_NAME,
+  SCAN_QA_LOG_MAX_ENTRIES,
+  SCAN_QA_LOG_SCHEMA_VERSION,
+  applyScanQaVerdict,
+  buildScanQaLogEntry,
+  emptyScanQaLog,
+  emptyScanQaPredictedCard,
+  isCardNumberReadable,
+  isScanQaModeEnabled,
+  mergeScanQaLogEntry,
+  newScanQaLogId,
+  outcomeFromScan,
+  parseScanQaLog,
+  scanQaAccuracy,
+  scanQaLogCsv,
+  scanQaLogJson,
+  serializeScanQaLog,
+  trueCardFromCanonical,
+  trueCardFromNote,
+  upsertScanQaLogEntry,
+} from "./scan-qa-log";
+export type {
+  ScanQaAccuracy,
+  ScanQaCandidate,
+  ScanQaDeviceContext,
+  ScanQaLogEntry,
+  ScanQaLogFile,
+  ScanQaOutcome,
+  ScanQaPredictedCard,
+  ScanQaScanSnapshot,
+  ScanQaVerdict,
+} from "./scan-qa-log";
 export {
   applyRetakeResult,
   applyScoreResult,

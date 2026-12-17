@@ -89,6 +89,38 @@ export function largestPictureSize(sizes: readonly string[]): string | undefined
   return undefined;
 }
 
+/**
+ * Capture still size for phone-camera scans. Galaxy A13-class Androids list 50 MP
+ * sizes that freeze Expo Go; ~1920 on the long edge is enough for recognition
+ * (the API still caps the upload at 4032). Prefer the largest size at or under
+ * the cap; if every listed size is larger, take the smallest.
+ */
+export const SCAN_STILL_MAX_LONG_EDGE_PX = 1920;
+export const ANDROID_SCAN_CAMERA_RATIO = "4:3";
+
+export function scanPictureSize(sizes: readonly string[]): string | undefined {
+  if (sizes.includes("Photo")) return "Photo";
+  const parsed: { size: string; longEdge: number; area: number }[] = [];
+  for (const size of sizes) {
+    const match = /^(\d+)x(\d+)$/i.exec(size.trim());
+    if (!match) continue;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    parsed.push({
+      size,
+      longEdge: Math.max(width, height),
+      area: width * height,
+    });
+  }
+  if (parsed.length === 0) return undefined;
+  const fitting = parsed.filter((row) => row.longEdge <= SCAN_STILL_MAX_LONG_EDGE_PX);
+  const pool = fitting.length > 0 ? fitting : parsed;
+  pool.sort((a, b) =>
+    fitting.length > 0 ? b.area - a.area : a.longEdge - b.longEdge,
+  );
+  return pool[0]?.size;
+}
+
 export function stillFromCameraCapture(input: {
   uri: string | null | undefined;
   format?: "jpg" | "png";

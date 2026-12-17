@@ -14,8 +14,11 @@ import {
   confirmFailSoftBody,
   confirmFailSoftTitle,
   confirmFrameFromScan,
+  isScanQaModeEnabled,
   type CardFlowCanonicalCard,
   type ConfirmFrame,
+  type ScanQaLogEntry,
+  type ScanQaVerdict,
 } from "@cardflow/shared";
 import { Image } from "expo-image";
 import { useQueryClient } from "@tanstack/react-query";
@@ -31,6 +34,14 @@ import { confirmScan, getScan, rejectScan, skipScanCard, type ScanRecord } from 
 import { rememberCatalogCards, searchCatalogWithSnapshot } from "@/lib/catalog-snapshot";
 import { prefetchCandidatePrices } from "@/lib/price-queries";
 import { getConfirmPictureUri } from "@/lib/scan-capture";
+import {
+  findScanQaEntry,
+  isScanQaModeOn,
+  noteForTrueCard,
+  recordScanQaFromScan,
+  recordScanQaVerdict,
+  scoreScanQaFromConfirm,
+} from "@/lib/scan-qa-log";
 import { colors, space } from "@/lib/theme";
 
 const MANUAL_SEARCH_FRAMES = new Set<ConfirmFrame>(CONFIRM_SEARCH_FRAMES);
@@ -55,6 +66,9 @@ export default function ScanScreen() {
   const [isSearching, setIsSearching] = useState(false);
   const [howThisWorksOpen, setHowThisWorksOpen] = useState(false);
   const [multiIndex, setMultiIndex] = useState(0);
+  const [qaEntry, setQaEntry] = useState<ScanQaLogEntry | null>(null);
+  const [qaNote, setQaNote] = useState("");
+  const qaMode = isScanQaModeOn() && isScanQaModeEnabled(__DEV__);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +81,10 @@ export default function ScanScreen() {
         const data = await getScan(scanId);
         if (cancelled) return;
         setScan(data.scan);
+        if (isScanQaModeOn()) {
+          recordScanQaFromScan({ scan: data.scan, captureMethod: data.scan.captureMethod });
+          setQaEntry(findScanQaEntry(data.scan.scanId));
+        }
         trackEvent("candidates_shown", {
           candidate_count: data.scan.mapping.candidates.length,
           ms_since_scan: msSinceScan(data.scan.scanId),
@@ -221,6 +239,11 @@ export default function ScanScreen() {
         });
         return;
       }
+      scoreScanQaFromConfirm({
+        scanId: result.scan.scanId,
+        predictedId: scan.mapping.canonicalCard?.tcgdexId ?? scan.mapping.tcgdexId ?? null,
+        confirmed: result.canonicalCard,
+      });
       const cardflowCardId = result.canonicalCard.cardflowCardId;
       router.push({
         pathname: "/decide/[cardflowCardId]",
@@ -310,6 +333,26 @@ export default function ScanScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {qaMode && scan ? (
+          <ScanQaScoreBar
+            entry={qaEntry}
+            note={qaNote}
+            onChangeNote={setQaNote}
+            onNextCard={() => router.replace("/capture")}
+            onOpenLog={() => router.push("/scan-qa-log")}
+            onScore={(verdict) => {
+              const current = qaEntry ?? findScanQaEntry(scan.scanId);
+              if (!current) return;
+              recordScanQaVerdict({
+                id: current.id,
+                verdict,
+                trueCard: verdict === "wrong" ? noteForTrueCard(qaNote) : current.predicted,
+                trueCardNote: verdict === "wrong" ? qaNote : null,
+              });
+              setQaEntry(findScanQaEntry(scan.scanId));
+            }}
+          />
+        ) : null}
         {!scan && !error ? <Text style={styles.body}>Loading scan…</Text> : null}
         {!scan && error ? (
           <FailureBody
@@ -493,6 +536,85 @@ export default function ScanScreen() {
       </ScrollView>
       <HowThisWorksSheet onClose={() => setHowThisWorksOpen(false)} visible={howThisWorksOpen} />
     </SafeAreaView>
+  );
+}
+
+interface ScanQaScoreBarProps {
+  entry: ScanQaLogEntry | null;
+  note: string;
+  onChangeNote: (value: string) => void;
+  onScore: (verdict: ScanQaVerdict) => void;
+  onNextCard: () => void;
+  onOpenLog: () => void;
+}
+
+function ScanQaScoreBar({
+  entry,
+  note,
+  onChangeNote,
+  onScore,
+  onNextCard,
+  onOpenLog,
+}: ScanQaScoreBarProps) {
+  const predicted =
+    [entry?.predicted.name, entry?.predicted.set, entry?.predicted.cardNumber]
+      .filter(Boolean)
+      .join(" · ") || "No predicted card";
+  return (
+    <View style={styles.qaCard}>
+      <Text style={styles.qaKicker}>QA scoring</Text>
+      <Text style={styles.qaPredicted}>{predicted}</Text>
+      <Text style={styles.metaLine}>
+        {entry?.confidence ?? "—"}
+        {entry?.cardNumberReadable === false ? " · card number not readable" : ""}
+        {entry?.verdict && entry.verdict !== "unscored" ? ` · marked ${entry.verdict}` : ""}
+      </Text>
+      <View style={styles.qaRow}>
+        <Pressable
+          accessibilityLabel="Mark scan correct"
+          accessibilityRole="button"
+          onPress={() => onScore("correct")}
+          style={[styles.qaButton, entry?.verdict === "correct" && styles.qaButtonOn]}
+        >
+          <Text style={styles.qaButtonLabel}>Correct</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Mark scan wrong"
+          accessibilityRole="button"
+          onPress={() => onScore("wrong")}
+          style={[styles.qaButton, entry?.verdict === "wrong" && styles.qaButtonOn]}
+        >
+          <Text style={styles.qaButtonLabel}>Wrong</Text>
+        </Pressable>
+      </View>
+      <TextInput
+        accessibilityLabel="True card if the prediction was wrong"
+        autoCorrect={false}
+        onChangeText={onChangeNote}
+        placeholder="True card (optional, if wrong)"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+        value={note}
+      />
+      <View style={styles.qaRow}>
+        <Pressable
+          accessibilityLabel="Next card"
+          accessibilityRole="button"
+          onPress={onNextCard}
+          style={styles.qaButton}
+        >
+          <Text style={styles.qaButtonLabel}>Next card</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Open scan QA log"
+          accessibilityRole="button"
+          onPress={onOpenLog}
+          style={styles.qaButton}
+        >
+          <Text style={styles.qaButtonLabel}>QA log</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -922,6 +1044,26 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingTop: 6,
   },
+  qaCard: {
+    backgroundColor: colors.accentSoft,
+    borderRadius: 16,
+    padding: space.md,
+    gap: space.sm,
+  },
+  qaKicker: { color: colors.accent, fontSize: 12, fontWeight: "800", letterSpacing: 0.4 },
+  qaPredicted: { color: colors.text, fontSize: 16, fontWeight: "700" },
+  qaRow: { flexDirection: "row", gap: space.sm },
+  qaButton: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: colors.card,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  qaButtonOn: { borderColor: colors.accent },
+  qaButtonLabel: { color: colors.text, fontSize: 15, fontWeight: "700" },
   ghost: {
     borderRadius: 12,
     paddingVertical: space.sm + 2,

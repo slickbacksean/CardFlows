@@ -135,6 +135,10 @@ export default function SettingsScreen() {
 
         <JobRow label="Card recognition" onPress={() => router.push("/card-recognition")} />
 
+        {__DEV__ ? (
+          <JobRow label="Scan QA log" onPress={() => router.push("/scan-qa-log")} />
+        ) : null}
+
         <Text style={styles.section}>{SETTINGS_STACK_SECTION_LABEL}</Text>
         {SETTINGS_STACK_STATUS_ROWS.map((row) => {
           const value = settingsStackStatusValue(stack, row.id, stackLoad);

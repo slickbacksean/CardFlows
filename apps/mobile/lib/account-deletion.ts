@@ -14,6 +14,7 @@ import { clearLegacyGradeHistory } from "./grade-history";
 import { peekActiveUserId, signOutLocally } from "./identity";
 import { setAnalyticsEnabled } from "./product-events";
 import { cardFlowQueryClient } from "./query-client";
+import { clearScanQaLog } from "./scan-qa-log";
 import { clearScanQueue } from "./scan-queue";
 import { clearWriteQueue } from "./write-queue";
 
@@ -76,6 +77,7 @@ export async function deleteAccountEverywhere(password?: string): Promise<Accoun
   const { failed } = await runLocalAccountWipe({
     write_queue: () => clearWriteQueue(),
     scan_queue: () => clearScanQueue(),
+    scan_qa_log: () => clearScanQaLog(),
     grade_photos: () => deleteGradePhotoFiles(photoUris),
     grade_flow: () => {
       gradeFlowSession.reset();

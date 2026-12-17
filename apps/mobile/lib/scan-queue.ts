@@ -20,6 +20,7 @@ import {
 import { apiErrorStatus, createScan } from "./api";
 import { createRequestId } from "./request-id";
 import { rememberScanCapture } from "./scan-capture";
+import { recordScanQaFromScan } from "./scan-qa-log";
 
 /**
  * P1-10: scans taken offline. The still is already downscaled and re-encoded without metadata
@@ -149,6 +150,11 @@ export async function flushScanQueue(): Promise<void> {
           idempotencyKey: item.id,
         });
         save(markScanReady(load(), item.id, result.scan.scanId));
+        recordScanQaFromScan({
+          scan: result.scan,
+          captureMethod: item.captureMethod,
+          latencyMs: Date.now() - Date.parse(item.capturedAt),
+        });
       } catch (error) {
         if (isSignupRequiredError(error)) {
           // A guest (e.g. signed out with a queued still): keep it queued for after sign-up; the prompt is showing (api.ts).

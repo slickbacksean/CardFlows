@@ -8,8 +8,11 @@ import {
   GRADE_STILL_TOO_SMALL_COPY,
   gradeStillPixelRatio,
   gradeStillResizeAction,
+  ANDROID_SCAN_CAMERA_RATIO,
+  SCAN_STILL_MAX_LONG_EDGE_PX,
   largestPictureSize,
   scaleToLongEdge,
+  scanPictureSize,
   stillFromCameraCapture,
 } from "./index";
 
@@ -72,6 +75,16 @@ describe("largestPictureSize", () => {
   it("returns undefined when nothing usable is listed", () => {
     expect(largestPictureSize([])).toBeUndefined();
     expect(largestPictureSize(["Low"])).toBeUndefined();
+  });
+});
+
+describe("scanPictureSize", () => {
+  it("caps Android stills near 1920 so a Galaxy A13 50 MP mode does not freeze Expo Go", () => {
+    expect(SCAN_STILL_MAX_LONG_EDGE_PX).toBe(1920);
+    expect(ANDROID_SCAN_CAMERA_RATIO).toBe("4:3");
+    expect(scanPictureSize(["8000x6000", "1920x1440", "1280x960"])).toBe("1920x1440");
+    expect(scanPictureSize(["8000x6000"])).toBe("8000x6000");
+    expect(scanPictureSize(["Photo"])).toBe("Photo");
   });
 });
 

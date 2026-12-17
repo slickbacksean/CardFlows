@@ -4,6 +4,8 @@ export interface ClientApiUrlInput {
   isDev: boolean;
   isPhysical: boolean;
   defaultUrl: string;
+  /** Expo Go / Metro `hostUri`, e.g. `192.168.1.8:8081`. Physical phones use this to reach the API proxy. */
+  metroHost?: string | null;
 }
 
 function isLanHostname(hostname: string): boolean {
@@ -53,8 +55,27 @@ export const RELEASE_API_URL_ERROR_COPY = {
 } as const;
 
 /**
+ * Metro (`:8081`) proxies `/v1` and `/health` to the local API. A physical Expo Go
+ * phone already loaded JS from this host, so it can reach the API the same way.
+ * Loopback hosts are the phone itself, not the laptop, so they are ignored.
+ */
+export function metroDevApiUrl(metroHost: string | null | undefined): string | null {
+  if (!metroHost?.trim()) return null;
+  const raw = metroHost.trim();
+  try {
+    const url = new URL(raw.includes("://") ? raw : `http://${raw}`);
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1") return null;
+    return `http://${host}:8081`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Web uses `EXPO_PUBLIC_API_URL` when it is set.
- * A dev simulator keeps the host loopback default. A phone keeps the configured URL.
+ * A dev simulator keeps the host loopback default. A phone keeps the configured URL,
+ * or Metro's LAN host when Expo Go has not set `EXPO_PUBLIC_API_URL`.
  */
 export function resolveClientApiUrl(input: ClientApiUrlInput): string {
   const configured = input.configured?.trim().replace(/\/$/, "") ?? "";
@@ -63,6 +84,10 @@ export function resolveClientApiUrl(input: ClientApiUrlInput): string {
   const problem = releaseApiUrlProblem({ configured, isDev: input.isDev });
   if (problem) throw new ReleaseApiUrlError(problem);
   if (input.platform === "web") return configured || input.defaultUrl;
+  if (input.isDev && input.isPhysical && !configured) {
+    const fromMetro = metroDevApiUrl(input.metroHost);
+    if (fromMetro) return fromMetro;
+  }
   if (!configured) return input.defaultUrl;
   if (input.isDev && !input.isPhysical) return input.defaultUrl;
   if (!input.isDev) return configured;
