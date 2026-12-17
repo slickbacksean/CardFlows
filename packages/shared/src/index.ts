@@ -827,9 +827,13 @@ export {
   SCAN_QA_LOG_FILE_NAME,
   SCAN_QA_LOG_MAX_ENTRIES,
   SCAN_QA_LOG_SCHEMA_VERSION,
+  SCAN_QA_TEMPLATE_CAPTURE_PATHS,
   SCAN_QA_TEMPLATE_CSV_COLUMNS,
+  SCAN_QA_TEMPLATE_OUTCOMES,
+  SCAN_QA_TEMPLATE_SEGMENTS,
   answerSourceFromConsent,
   applyScanQaVerdict,
+  asTemplateSegment,
   buildScanQaLogEntry,
   capturePathLabel,
   consentStateFromGranted,
@@ -869,6 +873,9 @@ export type {
   ScanQaOutcome,
   ScanQaPredictedCard,
   ScanQaScanSnapshot,
+  ScanQaTemplateCapturePath,
+  ScanQaTemplateOutcome,
+  ScanQaTemplateSegment,
   ScanQaVerdict,
 } from "./scan-qa-log";
 export {

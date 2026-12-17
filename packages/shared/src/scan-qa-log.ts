@@ -14,10 +14,26 @@
 export const SCAN_QA_LOG_SCHEMA_VERSION = 1;
 export const SCAN_QA_LOG_MAX_ENTRIES = 400;
 export const SCAN_QA_LOG_FILE_NAME = "scan-qa-log-v1.json";
-export const SCAN_QA_DEFAULT_SEGMENT = "physical";
 
 export const CARD_NUMBER_READABLE_MEANING =
-  "OCR/predicted collector number present (maps to ocr_number_from_logs / top1_number_matches). Not number_in_frame or number_legible_in_photo.";
+  "OCR/predicted collector number present (maps to ocr_number_from_logs). Not number_in_frame or number_legible_in_photo. top1_number_matches compares top-1 number to the tester's truth_number, not OCR vs prediction.";
+
+export const SCAN_QA_TEMPLATE_SEGMENTS = ["physical", "whatnot", "ebay_live"] as const;
+export type ScanQaTemplateSegment = (typeof SCAN_QA_TEMPLATE_SEGMENTS)[number];
+export const SCAN_QA_DEFAULT_SEGMENT: ScanQaTemplateSegment = "physical";
+
+export const SCAN_QA_TEMPLATE_CAPTURE_PATHS = ["camera", "library"] as const;
+export type ScanQaTemplateCapturePath = (typeof SCAN_QA_TEMPLATE_CAPTURE_PATHS)[number];
+
+export const SCAN_QA_TEMPLATE_OUTCOMES = [
+  "correct",
+  "wrong_printing",
+  "incorrect",
+  "no_match",
+  "error",
+  "excluded",
+] as const;
+export type ScanQaTemplateOutcome = (typeof SCAN_QA_TEMPLATE_OUTCOMES)[number];
 
 export const SCAN_QA_OUTCOMES = [
   "identified",
@@ -66,7 +82,7 @@ export interface ScanQaLogEntry {
   apiBaseUrl: string | null;
   outcome: ScanQaOutcome;
   predicted: ScanQaPredictedCard;
-  /** Top-1 tcgdex id (same as predicted.id). CSV `card_id`. */
+  /** Tester's physical-card id (C001…). CSV `card_id` stays blank for the tester. */
   cardId: string | null;
   confidence: string | null;
   /**
@@ -168,7 +184,7 @@ export interface ScanQaAccuracy {
   accuracyPct: number | null;
 }
 
-/** QA results template column order. Formula columns stay empty on export. */
+/** QA results template column order. Formula columns are omitted (the sheet owns them). */
 export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "run_id",
   "scan_no",
@@ -210,13 +226,10 @@ export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "screenshot_file",
   "bug_id",
   "notes",
-  "counted",
-  "is_correct",
-  "is_correct_lenient",
-  "confident_wrong",
   "api_base_url",
 ] as const;
 
+/** Left on the spreadsheet. Not exported. */
 export const SCAN_QA_CSV_FORMULA_COLUMNS = [
   "counted",
   "is_correct",
@@ -294,6 +307,12 @@ function asAnswerSource(value: unknown): ScanQaAnswerSource {
     : "unknown";
 }
 
+export function asTemplateSegment(value: unknown): ScanQaTemplateSegment {
+  return typeof value === "string" && (SCAN_QA_TEMPLATE_SEGMENTS as readonly string[]).includes(value)
+    ? (value as ScanQaTemplateSegment)
+    : SCAN_QA_DEFAULT_SEGMENT;
+}
+
 function asCard(raw: unknown): ScanQaPredictedCard | null {
   if (!raw || typeof raw !== "object") return null;
   const row = raw as Record<string, unknown>;
@@ -341,13 +360,13 @@ function asEntry(raw: unknown): ScanQaLogEntry | null {
     queueId: asTrimmed(row.queueId),
     runId: asTrimmed(row.runId) ?? "",
     scanNo,
-    segment: asTrimmed(row.segment) ?? SCAN_QA_DEFAULT_SEGMENT,
+    segment: asTemplateSegment(row.segment),
     consentState: asConsentState(row.consentState),
     answerSource: asAnswerSource(row.answerSource),
     apiBaseUrl: asTrimmed(row.apiBaseUrl),
     outcome,
     predicted,
-    cardId: asTrimmed(row.cardId) ?? predicted.id,
+    cardId: asTrimmed(row.cardId),
     confidence: asTrimmed(row.confidence),
     cardNumberReadable: row.cardNumberReadable === true,
     ocrNumber: asTrimmed(row.ocrNumber),
@@ -381,7 +400,7 @@ export function parseScanQaLog(raw: string | null | undefined): ScanQaLogFile {
     }
     const entries = parsed.entries.map(asEntry).filter((row): row is ScanQaLogEntry => row != null);
     const runId = asTrimmed(parsed.runId) ?? entries[0]?.runId ?? newScanQaRunId();
-    const segment = asTrimmed(parsed.segment) ?? entries[0]?.segment ?? SCAN_QA_DEFAULT_SEGMENT;
+    const segment = asTemplateSegment(parsed.segment ?? entries[0]?.segment);
     return {
       version: SCAN_QA_LOG_SCHEMA_VERSION,
       runId,
@@ -389,7 +408,7 @@ export function parseScanQaLog(raw: string | null | undefined): ScanQaLogFile {
       entries: entries.map((row) => ({
         ...row,
         runId: row.runId || runId,
-        segment: row.segment || segment,
+        segment: asTemplateSegment(row.segment || segment),
       })),
     };
   } catch {
@@ -427,7 +446,7 @@ export function mergeScanQaLogEntry(
     scanNo: existing.scanNo,
     queueId: incoming.queueId ?? existing.queueId,
     predicted: incoming.predicted ?? existing.predicted,
-    cardId: incoming.cardId ?? incoming.predicted?.id ?? existing.cardId,
+    cardId: incoming.cardId ?? existing.cardId,
     candidates: incoming.candidates ?? existing.candidates,
     latencyMs: existing.latencyMs ?? incoming.latencyMs ?? null,
     verdict: nextScanQaVerdict(existing.verdict, incoming.verdict),
@@ -562,10 +581,9 @@ export function normalizeCollectorNumber(value: string | null | undefined): stri
 
 export function top1NumberMatches(entry: ScanQaLogEntry): "Y" | "N" | "n-a" {
   const top1 = normalizeCollectorNumber(entry.predicted.cardNumber);
-  if (!top1) return "n-a";
-  const ocr = normalizeCollectorNumber(entry.ocrNumber);
-  if (!ocr) return "n-a";
-  return ocr === top1 ? "Y" : "N";
+  const truth = normalizeCollectorNumber(entry.trueCard?.cardNumber);
+  if (!top1 || !truth) return "n-a";
+  return truth === top1 ? "Y" : "N";
 }
 
 export function scanTimePt(iso: string): string {
@@ -585,10 +603,10 @@ export function scanTimePt(iso: string): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} PT`;
 }
 
-export function capturePathLabel(method: string | null | undefined): string {
-  if (method === "camera_photo") return "in-app camera";
+export function capturePathLabel(method: string | null | undefined): ScanQaTemplateCapturePath | "" {
+  if (method === "camera_photo") return "camera";
   if (method === "manual_scan") return "library";
-  return asTrimmed(method) ?? "";
+  return "";
 }
 
 export function screenStateFromEntry(entry: ScanQaLogEntry): string {
@@ -610,7 +628,7 @@ export function screenStateFromEntry(entry: ScanQaLogEntry): string {
   return "high";
 }
 
-export function templateOutcome(entry: ScanQaLogEntry): string {
+export function templateOutcome(entry: ScanQaLogEntry): ScanQaTemplateOutcome | "" {
   if (entry.verdict === "correct") return "correct";
   if (entry.verdict === "wrong") return "incorrect";
   if (entry.outcome === "no_match") return "no_match";
@@ -644,19 +662,20 @@ function oldestFirst(entries: readonly ScanQaLogEntry[]): ScanQaLogEntry[] {
 
 function templateRow(entry: ScanQaLogEntry): Array<string | number | boolean | null> {
   const latencyS = entry.latencyMs == null ? "" : Math.round((entry.latencyMs / 1000) * 1000) / 1000;
+  const segment = asTemplateSegment(entry.segment);
   return [
     entry.runId,
     entry.scanNo || "",
-    entry.cardId ?? entry.predicted.id,
-    entry.segment,
+    "",
+    segment,
     entry.consentState,
     entry.answerSource,
     scanTimePt(entry.timestamp),
     "N",
-    entry.platform,
-    entry.trueCard?.name ?? "",
-    entry.trueCard?.set ?? "",
-    entry.trueCard?.cardNumber ?? "",
+    segment,
+    "",
+    "",
+    "",
     "",
     "",
     "",
@@ -685,10 +704,6 @@ function templateRow(entry: ScanQaLogEntry): Array<string | number | boolean | n
     "",
     "",
     entry.trueCardNote ?? "",
-    "",
-    "",
-    "",
-    "",
     entry.apiBaseUrl ?? "",
   ];
 }
@@ -704,6 +719,7 @@ export function scanQaLogJson(file: ScanQaLogFile, accuracy: ScanQaAccuracy): st
       version: file.version,
       runId: file.runId,
       segment: file.segment,
+      os: file.entries[0]?.platform ?? null,
       cardNumberReadableMeaning: CARD_NUMBER_READABLE_MEANING,
       accuracy,
       entries: oldestFirst(file.entries),
@@ -817,13 +833,13 @@ export function buildScanQaLogEntry(input: {
     queueId: asTrimmed(input.queueId),
     runId: asTrimmed(input.device.runId) ?? "",
     scanNo: 0,
-    segment: asTrimmed(input.device.segment) ?? SCAN_QA_DEFAULT_SEGMENT,
+    segment: asTemplateSegment(input.device.segment),
     consentState,
     answerSource: input.device.answerSource ?? answerSourceFromConsent(consentState),
     apiBaseUrl: asTrimmed(input.device.apiBaseUrl),
     outcome,
     predicted,
-    cardId: predicted.id,
+    cardId: null,
     confidence: asTrimmed(scan?.mapping?.confidence) ?? asTrimmed(scan?.recognition?.detections?.[0]?.confidence),
     cardNumberReadable: isCardNumberReadable(cardNumber),
     ocrNumber,

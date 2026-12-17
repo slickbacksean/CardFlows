@@ -12,7 +12,10 @@ import {
   SCAN_QA_CSV_FORMULA_COLUMNS,
   SCAN_QA_CSV_HEADER,
   SCAN_QA_LOG_MAX_ENTRIES,
+  SCAN_QA_TEMPLATE_CAPTURE_PATHS,
   SCAN_QA_TEMPLATE_CSV_COLUMNS,
+  SCAN_QA_TEMPLATE_OUTCOMES,
+  SCAN_QA_TEMPLATE_SEGMENTS,
   applyScanQaVerdict,
   buildScanQaLogEntry,
   emptyScanQaLog,
@@ -41,7 +44,7 @@ function readRepoFile(relativePath: string): string {
 }
 
 const TEMPLATE_HEADER =
-  "run_id,scan_no,card_id,segment,consent_state,answer_source,scan_time_pt,repeat,platform,truth_name,truth_set,truth_number,truth_printing,era,finish,condition,holder,similar_group,printed_number_legibility,lighting,capture_path,screen_moire,screen_state,confidence_word,top1_name,top1_set,top1_number,top1_variant_shown,top1_tcgdex_id,truth_in_candidates,printing_scored,outcome,number_in_frame,number_legible_in_photo,top1_number_matches,ocr_number_from_logs,latency_s,screenshot_file,bug_id,notes,counted,is_correct,is_correct_lenient,confident_wrong,api_base_url";
+  "run_id,scan_no,card_id,segment,consent_state,answer_source,scan_time_pt,repeat,platform,truth_name,truth_set,truth_number,truth_printing,era,finish,condition,holder,similar_group,printed_number_legibility,lighting,capture_path,screen_moire,screen_state,confidence_word,top1_name,top1_set,top1_number,top1_variant_shown,top1_tcgdex_id,truth_in_candidates,printing_scored,outcome,number_in_frame,number_legible_in_photo,top1_number_matches,ocr_number_from_logs,latency_s,screenshot_file,bug_id,notes,api_base_url";
 
 const DEVICE: ScanQaDeviceContext = {
   platform: "android",
@@ -108,11 +111,12 @@ describe("scan QA log schema and export", () => {
       set: "Base Set",
       cardNumber: "58",
     });
-    expect(entry.cardId).toBe("base1-58");
+    expect(entry.cardId).toBeNull();
+    expect(entry.predicted.id).toBe("base1-58");
     expect(entry.confidence).toBe("High");
     expect(entry.cardNumberReadable).toBe(true);
     expect(entry.ocrNumber).toBe("58");
-    expect(top1NumberMatches(entry)).toBe("Y");
+    expect(top1NumberMatches(entry)).toBe("n-a");
     expect(entry.outcome).toBe("identified");
     expect(entry.latencyMs).toBe(1842);
     expect(entry.candidates[0]).toMatchObject({ id: "base1-58", rank: 1 });
@@ -126,6 +130,25 @@ describe("scan QA log schema and export", () => {
     expect(entry.verdict).toBe("unscored");
     expect(CARD_NUMBER_READABLE_MEANING).toMatch(/ocr_number_from_logs/);
     expect(CARD_NUMBER_READABLE_MEANING).toMatch(/number_in_frame/);
+  });
+
+  it("compares top1_number_matches to tester truth, not OCR vs prediction", () => {
+    const entry = buildScanQaLogEntry({ scan: identifiedScan(), device: DEVICE });
+    expect(entry.ocrNumber).toBe("58");
+    expect(entry.predicted.cardNumber).toBe("58");
+    expect(top1NumberMatches(entry)).toBe("n-a");
+    expect(
+      top1NumberMatches({
+        ...entry,
+        trueCard: { id: "base1-58", name: "Pikachu", set: "Base Set", cardNumber: "58" },
+      }),
+    ).toBe("Y");
+    expect(
+      top1NumberMatches({
+        ...entry,
+        trueCard: { id: "base1-4", name: "Charizard", set: "Base Set", cardNumber: "4" },
+      }),
+    ).toBe("N");
   });
 
   it("treats a blank printed number as not readable", () => {
@@ -209,29 +232,48 @@ describe("scan QA log schema and export", () => {
     expect(file.entries[1]?.scanNo).toBe(1);
 
     expect(SCAN_QA_CSV_HEADER).toBe(TEMPLATE_HEADER);
-    expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(45);
+    expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(41);
+    expect(SCAN_QA_TEMPLATE_SEGMENTS).toEqual(["physical", "whatnot", "ebay_live"]);
+    expect(SCAN_QA_TEMPLATE_CAPTURE_PATHS).toEqual(["camera", "library"]);
+    expect(SCAN_QA_TEMPLATE_OUTCOMES).toEqual([
+      "correct",
+      "wrong_printing",
+      "incorrect",
+      "no_match",
+      "error",
+      "excluded",
+    ]);
     const csv = scanQaLogCsv(file.entries);
     const lines = csv.split("\n");
     expect(lines[0]).toBe(TEMPLATE_HEADER);
-    expect(lines[1]?.startsWith("run_2026-12-17_test,1,base1-58,")).toBe(true);
-    expect(lines[2]?.startsWith("run_2026-12-17_test,2,base1-58,")).toBe(true);
+    expect(lines[1]?.startsWith("run_2026-12-17_test,1,,physical,")).toBe(true);
+    expect(lines[2]?.startsWith("run_2026-12-17_test,2,,physical,")).toBe(true);
     expect(csv).toContain("base1-58");
-    expect(csv).toContain("Charizard");
+    expect(csv).not.toContain("Charizard");
     expect(csv).toContain("incorrect");
     expect(csv).toContain("https://api.pokesniper.app");
-    expect(csv).toContain("in-app camera");
+    expect(csv).toContain(",camera,");
+    expect(csv).not.toContain("in-app camera");
     expect(csv).toContain("in-house");
     expect(csv).toContain("ocr_number_from_logs");
+    expect(csv).not.toMatch(/,android,/);
     for (const col of SCAN_QA_CSV_FORMULA_COLUMNS) {
-      expect(TEMPLATE_HEADER).toContain(col);
+      expect(TEMPLATE_HEADER).not.toContain(col);
     }
     const dataLine = lines[1] ?? "";
     const cells = dataLine.split(",");
-    expect(cells).toHaveLength(45);
-    expect(cells[40]).toBe("");
-    expect(cells[41]).toBe("");
-    expect(cells[42]).toBe("");
-    expect(cells[43]).toBe("");
+    expect(cells).toHaveLength(41);
+    expect(cells[2]).toBe("");
+    expect(cells[3]).toBe("physical");
+    expect(cells[8]).toBe("physical");
+    expect(cells[9]).toBe("");
+    expect(cells[10]).toBe("");
+    expect(cells[11]).toBe("");
+    expect(cells[20]).toBe("camera");
+    expect(cells[28]).toBe("base1-58");
+    expect(cells[34]).toBe("N");
+    expect(cells[40]).toBe("https://api.pokesniper.app");
+    expect((lines[2] ?? "").split(",")[34]).toBe("n-a");
 
     const quoted = scanQaLogCsv([
       { ...first, runId: "run_x", scanNo: 1, predicted: { ...first.predicted, name: 'Pika "chu"' } },
@@ -243,11 +285,15 @@ describe("scan QA log schema and export", () => {
     const json = JSON.parse(scanQaLogJson(file, accuracy)) as {
       accuracy: { wrong: number };
       entries: ScanQaLogEntry[];
+      os: string | null;
       cardNumberReadableMeaning: string;
     };
     expect(json.accuracy.wrong).toBe(1);
+    expect(json.os).toBe("android");
     expect(json.entries[0]?.predicted.id).toBe("base1-58");
+    expect(json.entries[0]?.cardId).toBeNull();
     expect(json.cardNumberReadableMeaning).toContain("ocr_number_from_logs");
+    expect(json.cardNumberReadableMeaning).toMatch(/tester's truth_number/);
 
     expect(parseScanQaLog(serializeScanQaLog(file)).entries[0]?.scanId).toBe("scan-2");
     expect(parseScanQaLog("not json").entries).toEqual([]);
