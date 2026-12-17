@@ -188,7 +188,7 @@ export interface ScanQaAccuracy {
   accuracyPct: number | null;
 }
 
-/** QA results template column order. Formula columns are empty placeholders so api_base_url is AS. */
+/** First 45 template columns. paste_pad_1–4 are empty so api_base_url is AS. */
 export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "run_id",
   "scan_no",
@@ -230,14 +230,22 @@ export const SCAN_QA_TEMPLATE_CSV_COLUMNS = [
   "screenshot_file",
   "bug_id",
   "notes",
-  "counted",
-  "is_correct",
-  "is_correct_lenient",
-  "confident_wrong",
+  "paste_pad_1",
+  "paste_pad_2",
+  "paste_pad_3",
+  "paste_pad_4",
   "api_base_url",
 ] as const;
 
-/** Spreadsheet formula columns. Exported as empty cells (AO–AR) so they do not overwrite the sheet. */
+/** Empty export placeholders (AO–AR). */
+export const SCAN_QA_CSV_PASTE_PAD_COLUMNS = [
+  "paste_pad_1",
+  "paste_pad_2",
+  "paste_pad_3",
+  "paste_pad_4",
+] as const;
+
+/** Spreadsheet formula columns. Template-only (AT–AW); not in the 45-column export. */
 export const SCAN_QA_CSV_FORMULA_COLUMNS = [
   "counted",
   "is_correct",

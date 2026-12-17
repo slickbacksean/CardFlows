@@ -57,7 +57,7 @@ export default function ScanQaLogScreen() {
         <Text style={styles.body}>
           Dev/QA only. Every Capture still is logged on this phone so you can score recognition
           after a session. CSV matches the Android accuracy template (oldest first). Leave card_id
-          and truth_* blank for the tester; the prediction is top1_tcgdex_id. Formula columns are
+          and truth_* blank for the tester; the prediction is top1_tcgdex_id. paste_pad_1–4 are
           empty so api_base_url lands in AS. cardNumberReadable means OCR/predicted number present,
           not visual number_in_frame / number_legible_in_photo. Nothing here is sent to PokeSniper
           unless you export it yourself.

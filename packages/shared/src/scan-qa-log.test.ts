@@ -11,6 +11,7 @@ import {
   CARD_NUMBER_READABLE_MEANING,
   SCAN_QA_CSV_FORMULA_COLUMNS,
   SCAN_QA_CSV_HEADER,
+  SCAN_QA_CSV_PASTE_PAD_COLUMNS,
   SCAN_QA_LOG_MAX_ENTRIES,
   SCAN_QA_TEMPLATE_CAPTURE_PATHS,
   SCAN_QA_TEMPLATE_CSV_COLUMNS,
@@ -149,15 +150,21 @@ describe("scan QA log schema and export", () => {
   it("matches the Android accuracy template header with api_base_url at AS", () => {
     const templateHeader = readRepoFile(TEMPLATE_CSV_PATH).split(/\r?\n/)[0] ?? "";
     const templateCols = templateHeader.split(",");
-    expect(SCAN_QA_CSV_HEADER).toBe(templateHeader);
-    expect([...SCAN_QA_TEMPLATE_CSV_COLUMNS]).toEqual(templateCols);
-    expect(templateCols).toHaveLength(45);
-    expect(excelColumnLetter(templateCols.indexOf("counted") + 1)).toBe("AO");
-    expect(excelColumnLetter(templateCols.indexOf("is_correct") + 1)).toBe("AP");
-    expect(excelColumnLetter(templateCols.indexOf("is_correct_lenient") + 1)).toBe("AQ");
-    expect(excelColumnLetter(templateCols.indexOf("confident_wrong") + 1)).toBe("AR");
+    expect(templateCols).toHaveLength(49);
+    expect(SCAN_QA_CSV_HEADER).toBe(templateCols.slice(0, 45).join(","));
+    expect([...SCAN_QA_TEMPLATE_CSV_COLUMNS]).toEqual(templateCols.slice(0, 45));
+    expect(excelColumnLetter(templateCols.indexOf("paste_pad_1") + 1)).toBe("AO");
+    expect(excelColumnLetter(templateCols.indexOf("paste_pad_2") + 1)).toBe("AP");
+    expect(excelColumnLetter(templateCols.indexOf("paste_pad_3") + 1)).toBe("AQ");
+    expect(excelColumnLetter(templateCols.indexOf("paste_pad_4") + 1)).toBe("AR");
     expect(excelColumnLetter(templateCols.indexOf("api_base_url") + 1)).toBe("AS");
-    expect(templateCols.slice(40, 45)).toEqual([...SCAN_QA_CSV_FORMULA_COLUMNS, "api_base_url"]);
+    expect(excelColumnLetter(templateCols.indexOf("counted") + 1)).toBe("AT");
+    expect(excelColumnLetter(templateCols.indexOf("is_correct") + 1)).toBe("AU");
+    expect(excelColumnLetter(templateCols.indexOf("is_correct_lenient") + 1)).toBe("AV");
+    expect(excelColumnLetter(templateCols.indexOf("confident_wrong") + 1)).toBe("AW");
+    expect(templateCols.slice(40, 45)).toEqual([...SCAN_QA_CSV_PASTE_PAD_COLUMNS, "api_base_url"]);
+    expect(templateCols.slice(45, 49)).toEqual([...SCAN_QA_CSV_FORMULA_COLUMNS]);
+    expect(SCAN_QA_CSV_HEADER).not.toMatch(/counted|is_correct|confident_wrong/);
 
     const entry = buildScanQaLogEntry({
       id: "col-check",
@@ -169,7 +176,7 @@ describe("scan QA log schema and export", () => {
     expect(cells).toHaveLength(45);
     expect(cells[3]).toBe("physical");
     expect(cells[8]).toBe("physical");
-    for (const col of SCAN_QA_CSV_FORMULA_COLUMNS) {
+    for (const col of SCAN_QA_CSV_PASTE_PAD_COLUMNS) {
       expect(cells[templateCols.indexOf(col)]).toBe("");
     }
     expect(cells[templateCols.indexOf("api_base_url")]).toBe("https://api.pokesniper.app");
@@ -291,7 +298,7 @@ describe("scan QA log schema and export", () => {
     expect(file.entries[1]?.scanNo).toBe(1);
 
     const templateHeader = readRepoFile(TEMPLATE_CSV_PATH).split(/\r?\n/)[0] ?? "";
-    expect(SCAN_QA_CSV_HEADER).toBe(templateHeader);
+    expect(SCAN_QA_CSV_HEADER).toBe(templateHeader.split(",").slice(0, 45).join(","));
     expect(SCAN_QA_TEMPLATE_CSV_COLUMNS).toHaveLength(45);
     expect(SCAN_QA_TEMPLATE_SEGMENTS).toEqual(["physical", "livestream_screen"]);
     expect(SCAN_QA_TEMPLATE_PLATFORMS).toEqual(["physical", "whatnot", "ebay_live"]);
@@ -306,7 +313,7 @@ describe("scan QA log schema and export", () => {
     ]);
     const csv = scanQaLogCsv(file.entries);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe(templateHeader);
+    expect(lines[0]).toBe(SCAN_QA_CSV_HEADER);
     expect(lines[1]?.startsWith("run_2026-12-17_test,1,,physical,")).toBe(true);
     expect(lines[2]?.startsWith("run_2026-12-17_test,2,,physical,")).toBe(true);
     expect(csv).toContain("base1-58");
