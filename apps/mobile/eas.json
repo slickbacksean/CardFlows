@@ -60,6 +60,7 @@
       },
       "channel": "internal",
       "env": {
+        "APP_ENV": "internal",
         "EXPO_PUBLIC_APP_ENV": "internal",
         "EXPO_PUBLIC_SENTRY_ENVIRONMENT": "internal"
       }

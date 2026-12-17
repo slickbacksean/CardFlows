@@ -220,6 +220,7 @@ describe("P4: EAS profiles and env layout", () => {
     expect(appEnvFrom(undefined)).toBe("development");
     expect(appEnvFrom("")).toBe("development");
     expect(appEnvFrom("production")).toBe("production");
+    expect(appEnvFrom("internal")).toBe("internal");
     expect(() => appEnvFrom("staging")).toThrow(/APP_ENV/);
     expect(() => appEnvFrom("prod")).toThrow(/APP_ENV/);
   });
@@ -235,6 +236,7 @@ describe("P4: EAS profiles and env layout", () => {
       optionalUnset: ["EXPO_PUBLIC_SENTRY_DSN", "EXPO_PUBLIC_POSTHOG_KEY"],
     });
     expect(releaseEnvSummary({ APP_ENV: "production" }).missingForRelease).toEqual(["EXPO_PUBLIC_API_URL"]);
+    expect(releaseEnvSummary({ APP_ENV: "internal" }).missingForRelease).toEqual(["EXPO_PUBLIC_API_URL"]);
     const prod = releaseEnvSummary({ APP_ENV: "production", EXPO_PUBLIC_API_URL: "https://api.example.com" });
     expect(prod.missingForRelease).toEqual([]);
     expect(prod.optionalUnset).toEqual(["EXPO_PUBLIC_SENTRY_DSN", "EXPO_PUBLIC_POSTHOG_KEY"]);
@@ -256,11 +258,34 @@ describe("P4: EAS profiles and env layout", () => {
     expect(withEnv({ APP_ENV: "development", EXPO_PUBLIC_API_URL: "http://192.168.1.8:3001" }, () => build(CTX)).extra?.appEnv).toBe("development");
   });
 
-  it("Dev Ops: LIVESTREAM_TIMING can't be set in production (preview is fine)", () => {
+  it("play / internal: expo config resolves with a public API URL and fails without one", () => {
+    const build = mobileConfig.default;
+    const playEnv = { APP_ENV: "internal", EXPO_PUBLIC_APP_ENV: "internal" };
+    expect(() => withEnv(playEnv, () => build(CTX))).toThrow(/EXPO_PUBLIC_API_URL is required/);
+    expect(withEnv({ ...playEnv, EXPO_PUBLIC_API_URL: "https://api.example.com" }, () => build(CTX)).extra?.appEnv).toBe("internal");
+    expect(() => withEnv({ ...playEnv, EXPO_PUBLIC_API_URL: "http://127.0.0.1:3001" }, () => build(CTX))).toThrow(/loopback\/LAN/);
+    const eas = JSON.parse(read("apps/mobile/eas.json")) as {
+      build: Record<string, { extends?: string; channel?: string; env?: Record<string, string> }>;
+    };
+    expect(eas.build.play?.extends).toBe("production");
+    expect(eas.build.play?.channel).toBe("internal");
+    expect(eas.build.play?.env?.APP_ENV).toBe("internal");
+    expect(eas.build.play?.env?.EXPO_PUBLIC_APP_ENV).toBe("internal");
+    expect(eas.build.play?.env?.EXPO_PUBLIC_SENTRY_ENVIRONMENT).toBe("internal");
+    expect(eas.build.play?.env?.EXPO_PUBLIC_API_URL).toBeUndefined();
+  });
+
+  it("Dev Ops: LIVESTREAM_TIMING can't be set in production or internal (preview is fine)", () => {
     const build = mobileConfig.default;
     const url = { EXPO_PUBLIC_API_URL: "https://api.example.com" };
     expect(() => withEnv({ APP_ENV: "production", ...url, EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING: "1" }, () => build(CTX))).toThrow(
       /EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING must not be set in production/,
+    );
+    expect(() => withEnv({ APP_ENV: "internal", ...url, EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING: "1" }, () => build(CTX))).toThrow(
+      /EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING must not be set in internal/,
+    );
+    expect(() => withEnv({ APP_ENV: "internal", ...url, EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT: "1" }, () => build(CTX))).toThrow(
+      /EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT must not be set in internal/,
     );
     expect(withEnv({ APP_ENV: "preview", ...url, EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING: "1" }, () => build(CTX)).extra?.appEnv).toBe("preview");
   });
