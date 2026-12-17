@@ -2,9 +2,20 @@
  * Admin authentication and authorization tests
  */
 
-import { describe, test, expect, beforeEach } from "vitest";
-import { adminUserIdsFromEnv, adminEmailsFromEnv, bootstrapAdminRoles, isAdmin, requireAdminRole, logAdminAction, getAdminActions } from "./admin-auth";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  adminUserIdsFromEnv,
+  adminEmailsFromEnv,
+  bootstrapAdminRoles,
+  bootstrapAdminRolesAtStartup,
+  isAdmin,
+  requireAdminRole,
+  logAdminAction,
+  getAdminActions,
+} from "./admin-auth";
 import { createSqliteStore } from "./sqlite-store";
+import { createMemoryStore } from "./store";
+import { createApp } from "./app";
 import type { Context } from "hono";
 
 describe("adminUserIdsFromEnv", () => {
@@ -22,6 +33,11 @@ describe("adminUserIdsFromEnv", () => {
     const ids = adminUserIdsFromEnv({});
     expect(ids.size).toBe(0);
   });
+
+  test("treats empty and whitespace-only as empty set", () => {
+    expect(adminUserIdsFromEnv({ ADMIN_USER_IDS: "" }).size).toBe(0);
+    expect(adminUserIdsFromEnv({ ADMIN_USER_IDS: "  , , " }).size).toBe(0);
+  });
 });
 
 describe("adminEmailsFromEnv", () => {
@@ -33,6 +49,11 @@ describe("adminEmailsFromEnv", () => {
   test("returns empty set when unset", () => {
     const emails = adminEmailsFromEnv({});
     expect(emails.size).toBe(0);
+  });
+
+  test("treats empty and whitespace-only as empty set", () => {
+    expect(adminEmailsFromEnv({ ADMIN_EMAILS: "" }).size).toBe(0);
+    expect(adminEmailsFromEnv({ ADMIN_EMAILS: "  , , " }).size).toBe(0);
   });
 });
 
@@ -85,6 +106,21 @@ describe("Admin role system", () => {
     expect(isAdminUser).toBe(true);
   });
 
+  test("bootstrapAdminRoles is a no-op when env is unset or empty", async () => {
+    const at = new Date().toISOString();
+    const user = store.accounts.createAccount({
+      email: "user@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!user) throw new Error("Failed to create test user");
+
+    expect(await bootstrapAdminRoles(store, {})).toEqual({ granted: 0 });
+    expect(await bootstrapAdminRoles(store, { ADMIN_EMAILS: "", ADMIN_USER_IDS: "" })).toEqual({ granted: 0 });
+    expect(await bootstrapAdminRoles(store, { ADMIN_EMAILS: "  , ", ADMIN_USER_IDS: " , " })).toEqual({ granted: 0 });
+    expect(await isAdmin(user.userId, store)).toBe(false);
+  });
+
   test("bootstrapAdminRoles is idempotent", async () => {
     const at = new Date().toISOString();
     const admin = store.accounts.createAccount({
@@ -100,6 +136,69 @@ describe("Admin role system", () => {
 
     const result2 = await bootstrapAdminRoles(store, { ADMIN_EMAILS: "admin@test.com" });
     expect(result2.granted).toBe(0); // Already admin
+  });
+
+  test("case and whitespace in ADMIN_EMAILS still match", async () => {
+    const at = new Date().toISOString();
+    const admin = store.accounts.createAccount({
+      email: "Admin@Test.COM",
+      passwordHash: "hash",
+      at,
+    });
+    if (!admin) throw new Error("Failed to create test user");
+
+    const result = await bootstrapAdminRoles(store, { ADMIN_EMAILS: "  ADMIN@test.com , " });
+    expect(result.granted).toBe(1);
+    expect(await isAdmin(admin.userId, store)).toBe(true);
+  });
+
+  test("an existing admin not listed in env is not demoted", async () => {
+    const at = new Date().toISOString();
+    const keep = store.accounts.createAccount({
+      email: "keep@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    const other = store.accounts.createAccount({
+      email: "other@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!keep || !other) throw new Error("Failed to create test users");
+
+    await bootstrapAdminRoles(store, { ADMIN_EMAILS: "keep@test.com" });
+    expect(await isAdmin(keep.userId, store)).toBe(true);
+
+    const result = await bootstrapAdminRoles(store, { ADMIN_EMAILS: "other@test.com" });
+    expect(result.granted).toBe(1);
+    expect(await isAdmin(keep.userId, store)).toBe(true);
+    expect(await isAdmin(other.userId, store)).toBe(true);
+  });
+
+  test("unknown ids and emails are ignored without error", async () => {
+    const at = new Date().toISOString();
+    const user = store.accounts.createAccount({
+      email: "user@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!user) throw new Error("Failed to create test user");
+
+    const result = await bootstrapAdminRoles(store, {
+      ADMIN_USER_IDS: "acct_does_not_exist",
+      ADMIN_EMAILS: "nobody@test.com",
+    });
+    expect(result.granted).toBe(0);
+    expect(await isAdmin(user.userId, store)).toBe(false);
+  });
+
+  test("memory store is a no-op (no role column)", async () => {
+    const memory = createMemoryStore();
+    const result = await bootstrapAdminRoles(memory, {
+      ADMIN_EMAILS: "admin@test.com",
+      ADMIN_USER_IDS: "acct_anyone",
+    });
+    expect(result.granted).toBe(0);
   });
 
   test("isAdmin returns false for non-admin user", async () => {
@@ -172,6 +271,125 @@ describe("Admin role system", () => {
     if (result.ok) {
       expect(result.userId).toBe(admin.userId);
     }
+  });
+});
+
+describe("admin role bootstrap at startup", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  test("createApp grants matching emails from process env", async () => {
+    const store = createSqliteStore({ sqlitePath: ":memory:" });
+    const at = new Date().toISOString();
+    const admin = store.accounts.createAccount({
+      email: "startup@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    const user = store.accounts.createAccount({
+      email: "user@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!admin || !user) throw new Error("Failed to create test users");
+
+    vi.stubEnv("ADMIN_EMAILS", "  STARTUP@test.com ");
+    vi.stubEnv("ADMIN_USER_IDS", "");
+    createApp(store);
+
+    expect(await isAdmin(admin.userId, store)).toBe(true);
+    expect(await isAdmin(user.userId, store)).toBe(false);
+  });
+
+  test("createApp grants matching user ids from process env", async () => {
+    const store = createSqliteStore({ sqlitePath: ":memory:" });
+    const at = new Date().toISOString();
+    const admin = store.accounts.createAccount({
+      email: "id-admin@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!admin) throw new Error("Failed to create test user");
+
+    vi.stubEnv("ADMIN_USER_IDS", admin.userId);
+    vi.stubEnv("ADMIN_EMAILS", "");
+    createApp(store);
+
+    expect(await isAdmin(admin.userId, store)).toBe(true);
+  });
+
+  test("createApp is a no-op when admin env is unset", async () => {
+    const store = createSqliteStore({ sqlitePath: ":memory:" });
+    const at = new Date().toISOString();
+    const user = store.accounts.createAccount({
+      email: "user@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!user) throw new Error("Failed to create test user");
+
+    vi.stubEnv("ADMIN_EMAILS", "");
+    vi.stubEnv("ADMIN_USER_IDS", "");
+    createApp(store);
+
+    expect(await isAdmin(user.userId, store)).toBe(false);
+  });
+
+  test("createApp on the memory store does not throw when env is set", () => {
+    vi.stubEnv("ADMIN_EMAILS", "admin@test.com");
+    expect(() => createApp(createMemoryStore())).not.toThrow();
+  });
+
+  test("startup failure logs a warning without values and does not throw", () => {
+    const log = vi.fn();
+    const warn = vi.fn();
+    const store = {
+      db: {
+        update: () => {
+          throw new Error("secret@email.com acct_leaked");
+        },
+      },
+    };
+
+    expect(() =>
+      bootstrapAdminRolesAtStartup(store, { ADMIN_EMAILS: "secret@email.com" }, { log, warn }),
+    ).not.toThrow();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("admin_role_bootstrap_failed");
+    expect(message).not.toContain("secret@email.com");
+    expect(message).not.toContain("acct_leaked");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test("startup logs grant counts, never emails or ids", async () => {
+    const store = createSqliteStore({ sqlitePath: ":memory:" });
+    const at = new Date().toISOString();
+    const admin = store.accounts.createAccount({
+      email: "counted@test.com",
+      passwordHash: "hash",
+      at,
+    });
+    if (!admin) throw new Error("Failed to create test user");
+
+    const log = vi.fn();
+    const warn = vi.fn();
+    const result = bootstrapAdminRolesAtStartup(
+      store,
+      { ADMIN_EMAILS: "counted@test.com" },
+      { log, warn },
+    );
+    expect(result.granted).toBe(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    const message = String(log.mock.calls[0]?.[0]);
+    expect(message).toContain('"event":"admin_role_bootstrap"');
+    expect(message).toContain('"granted":1');
+    expect(message).not.toContain("counted@test.com");
+    expect(message).not.toContain(admin.userId);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

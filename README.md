@@ -53,5 +53,11 @@ Copy [infra/pokecollector/.env.example](infra/pokecollector/.env.example) and
 [apps/api/.env.example](apps/api/.env.example) locally if you want named
 values — leave secrets empty and never commit `.env`.
 
+API admin bootstrap (SQLite): set `ADMIN_EMAILS` and/or `ADMIN_USER_IDS` (comma-separated
+names only). At startup the API grants `user_accounts.role = admin` to matching accounts.
+Unset or empty is a no-op; unknown entries are ignored; existing admins are never
+demoted. See [apps/api/.env.example](apps/api/.env.example) and
+[docs/ops/HOTFIX_ADMIN_ROLE.md](docs/ops/HOTFIX_ADMIN_ROLE.md).
+
 What’s next: [docs/ROADMAP.md](docs/ROADMAP.md). Product rules:
 [docs/IMPLEMENTATION_BRIEF.md](docs/IMPLEMENTATION_BRIEF.md).

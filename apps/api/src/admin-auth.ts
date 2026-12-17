@@ -4,54 +4,100 @@
  */
 
 import type { Context } from "hono";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { userAccounts, adminActions } from "./db/schema";
 import type { SqliteStorePort } from "./sqlite-store";
 import { randomBytes } from "node:crypto";
 
-/** Admin user IDs from env var (comma-separated). */
+/** SQLite stores persist `user_accounts.role`. The memory store has no role column. */
+export function storeSupportsAdminRoles(store: object): store is SqliteStorePort {
+  return "db" in store && typeof (store as SqliteStorePort).db?.update === "function";
+}
+
+/** Admin user IDs from env var (comma-separated). Unset, empty, or blank entries are ignored. */
 export function adminUserIdsFromEnv(env: Record<string, string | undefined> = process.env): Set<string> {
   const ids = env.ADMIN_USER_IDS?.split(",").map((s) => s.trim()).filter(Boolean) || [];
   return new Set(ids);
 }
 
-/** Admin emails from env var (comma-separated, case-insensitive). */
+/** Admin emails from env var (comma-separated, trimmed, lowercased). Blanks ignored. */
 export function adminEmailsFromEnv(env: Record<string, string | undefined> = process.env): Set<string> {
   const emails = env.ADMIN_EMAILS?.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean) || [];
   return new Set(emails);
 }
 
 /**
- * Bootstrap admin roles: grant 'admin' to users in ADMIN_USER_IDS or ADMIN_EMAILS.
- * Run once at startup and whenever env vars change. Idempotent.
+ * Grant-only admin bootstrap: set role='admin' for users in ADMIN_USER_IDS or ADMIN_EMAILS.
+ * Never demotes or revokes. Idempotent. Unknown ids/emails are ignored. Unset/empty env is a no-op.
+ * SQLite (prod) applies the grants; the memory store has no role column and is a no-op.
  */
-export async function bootstrapAdminRoles(store: SqliteStorePort, env: Record<string, string | undefined> = process.env): Promise<{ granted: number }> {
+export async function bootstrapAdminRoles(
+  store: object,
+  env: Record<string, string | undefined> = process.env,
+): Promise<{ granted: number }> {
+  return grantAdminRoles(store, env);
+}
+
+function grantAdminRoles(
+  store: object,
+  env: Record<string, string | undefined>,
+): { granted: number } {
   const userIds = adminUserIdsFromEnv(env);
   const emails = adminEmailsFromEnv(env);
-
   if (userIds.size === 0 && emails.size === 0) return { granted: 0 };
+  if (!storeSupportsAdminRoles(store)) return { granted: 0 };
 
   let granted = 0;
 
-  // Grant by user ID
   if (userIds.size > 0) {
-    const result = await store.db
+    const result = store.db
       .update(userAccounts)
       .set({ role: "admin" })
-      .where(sql`${userAccounts.userId} IN ${Array.from(userIds)} AND ${userAccounts.role} != 'admin'`);
+      .where(and(inArray(userAccounts.userId, [...userIds]), ne(userAccounts.role, "admin")))
+      .run();
     granted += result.changes || 0;
   }
 
-  // Grant by email (case-insensitive)
   if (emails.size > 0) {
-    const result = await store.db
+    // LOWER() so mixed-case rows still match; env values are already trimmed + lowercased.
+    const result = store.db
       .update(userAccounts)
       .set({ role: "admin" })
-      .where(sql`LOWER(${userAccounts.email}) IN ${Array.from(emails)} AND ${userAccounts.role} != 'admin'`);
+      .where(
+        sql`LOWER(${userAccounts.email}) IN ${[...emails]} AND ${userAccounts.role} != 'admin'`,
+      )
+      .run();
     granted += result.changes || 0;
   }
 
   return { granted };
+}
+
+/**
+ * Run grant-only admin bootstrap at API startup. Logs counts only (never emails or ids).
+ * Failures warn without values and do not throw — a bad env/DB must not take down /health.
+ *
+ * No `logAdminAction` row: that helper always records a real `adminUserId` (admin login uses
+ * `admin_grant` for a session, not a role change). Startup has no acting admin; a synthetic
+ * "system" principal would mix into the audit UI. Console counts are the startup record.
+ */
+export function bootstrapAdminRolesAtStartup(
+  store: object,
+  env: Record<string, string | undefined> = process.env,
+  log: { log: typeof console.log; warn: typeof console.warn } = console,
+): { granted: number } {
+  const userIds = adminUserIdsFromEnv(env);
+  const emails = adminEmailsFromEnv(env);
+  if (userIds.size === 0 && emails.size === 0) return { granted: 0 };
+
+  try {
+    const result = grantAdminRoles(store, env);
+    log.log(JSON.stringify({ event: "admin_role_bootstrap", granted: result.granted }));
+    return result;
+  } catch {
+    log.warn(JSON.stringify({ event: "admin_role_bootstrap_failed" }));
+    return { granted: 0 };
+  }
 }
 
 /**
