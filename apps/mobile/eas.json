@@ -61,7 +61,8 @@
       "channel": "internal",
       "env": {
         "EXPO_PUBLIC_APP_ENV": "internal",
-        "EXPO_PUBLIC_SENTRY_ENVIRONMENT": "internal"
+        "EXPO_PUBLIC_SENTRY_ENVIRONMENT": "internal",
+        "EXPO_PUBLIC_API_URL": "https://api.pokesniper.app"
       }
     }
   },
