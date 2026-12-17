@@ -52,6 +52,15 @@
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       },
       "channel": "production"
+    },
+    "play": {
+      "extends": "production",
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "internal"
+      }
     }
   },
   "submit": {

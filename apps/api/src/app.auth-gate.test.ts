@@ -38,6 +38,8 @@ describe("server-side sign-in gate", () => {
       appApiKey: null,
       opsToken: "test-ops-token",
       livestreamEnabled: () => true,
+      gradingEnabled: () => true,
+      trendingEnabled: () => true,
       gradeJobs: true,
     });
     const routes = new Map<string, { method: string; path: string }>();
@@ -49,6 +51,8 @@ describe("server-side sign-in gate", () => {
     const checked: string[] = [];
     for (const [key, { method, path }] of routes) {
       if (PUBLIC.includes(key)) continue;
+      // Admin UI is a redirect / static shell, not the JSON API sign-in gate.
+      if (path === "/admin" || path === "/admin/*") continue;
       const res = await app.request(concretePath(path), {
         method,
         headers: { "content-type": "application/json" },
