@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import { eq, and, sql, desc, isNull, isNotNull, lt, gte, inArray } from "drizzle-orm";
 import type { SqliteStorePort } from "../sqlite-store";
+import { requireAdminRole } from "../admin-auth";
 import { validateUsername, validateCommentText, filterText } from "../text-filter";
 import {
   userAccounts,
@@ -1033,7 +1034,8 @@ export async function getSetTrends(c: Context, store: SqliteStorePort): Promise<
  * GET /v1/community/admin/reports?limit=50&offset=0
  */
 export async function listReports(c: Context, store: SqliteStorePort): Promise<Response> {
-  // TODO: Check admin role
+  const auth = await requireAdminRole(c, store);
+  if (!auth.ok) return auth.response;
   const limit = Math.min(parseInt(c.req.query("limit") || "50", 10), 100);
   const offset = parseInt(c.req.query("offset") || "0", 10);
 
@@ -1064,14 +1066,14 @@ export async function listReports(c: Context, store: SqliteStorePort): Promise<R
  * Body: { action: "remove" | "warn" | "suspend" | "ban" | "dismiss", notifyUser?: boolean }
  */
 export async function resolveReport(c: Context, store: SqliteStorePort): Promise<Response> {
-  // TODO: Check admin role
+  const auth = await requireAdminRole(c, store);
+  if (!auth.ok) return auth.response;
   const reportId = c.req.param("reportId");
   if (!reportId) {
     return c.json({ error: "Report ID required" }, 400);
   }
 
-  const { action, notifyUser } = await c.req.json();
-  const adminUserId = c.get("userId");
+  const { action } = await c.req.json();
 
   if (!["remove", "warn", "suspend", "ban", "dismiss"].includes(action)) {
     return c.json({ error: "Invalid action" }, 400);
