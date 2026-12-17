@@ -64,6 +64,27 @@ describe("Expo Go runtime guards", () => {
     );
   });
 
+  it("keeps Capture on expo-camera and a FileSystem QA log in Expo Go", () => {
+    const capture = readRepoFile("apps/mobile/app/capture.tsx");
+    const qaLog = readRepoFile("apps/mobile/lib/scan-qa-log.ts");
+    const api = readRepoFile("apps/mobile/lib/api.ts");
+    expect(capture).toContain('from "expo-camera"');
+    expect(capture).toContain("CameraView");
+    expect(capture).toContain("useCameraPermissions");
+    expect(capture).toContain("scanPictureSize");
+    expect(capture).toContain("ANDROID_SCAN_CAMERA_RATIO");
+    expect(capture).toContain("EXPO_GO_CAPTURE_TWEAKS");
+    expect(capture).not.toMatch(/skipProcessing\s*:/);
+    expect(capture).not.toMatch(/cardflow-live-video|CardFlowLiveVideo|requireNativeModule/);
+    expect(qaLog).toContain('from "expo-file-system"');
+    expect(qaLog).toContain("Share.share");
+    expect(qaLog).not.toMatch(/requireNativeModule|cardflow-live-video/);
+    expect(api).toContain("metroHost");
+    expect(api).toContain("hostUri");
+    expect(api).toContain("allowMetroDevApi");
+    expect(api).toContain("EXPO_PUBLIC_DEV_API_VIA_METRO");
+  });
+
   it("keeps grading on Expo Go camera modules and forbids removed native packages", () => {
     const finder = readRepoFile("apps/mobile/components/ui/grade-card-finder.tsx");
     const flow = readRepoFile("apps/mobile/components/ui/photo-grade-flow.tsx");

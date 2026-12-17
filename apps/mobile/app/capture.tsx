@@ -1,5 +1,6 @@
 import {
   AGE_GATE_COPY,
+  ANDROID_SCAN_CAMERA_RATIO,
   CAMERA_ALLOW_LABEL,
   CAMERA_DENIED_BODY,
   CAMERA_DENIED_TITLE,
@@ -9,12 +10,22 @@ import {
   actionErrorMessage,
   classifyLoadError,
   SCAN_SESSION_ENDED_COPY,
+  scanPictureSize,
+  scanQaAccuracy,
 } from "@cardflow/shared";
 import { isOfflineScanError, queueOfflineScan } from "@/lib/scan-queue";
+import {
+  isScanQaModeOn,
+  recordScanQaError,
+  recordScanQaFromScan,
+  recordScanQaOffline,
+  useScanQaLog,
+} from "@/lib/scan-qa-log";
+import { isExpoGoRuntime } from "@/lib/runtime-host";
 import { trackScanStarted } from "@/lib/product-events";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useRouter } from "expo-router";
+import { useRouter, useIsFocused } from "expo-router";
 import { useRef, useState, type RefObject } from "react";
 import {
   ActivityIndicator,
@@ -41,6 +52,8 @@ import { colors, space } from "@/lib/theme";
 
 const IS_NATIVE = Platform.OS === "ios" || Platform.OS === "android";
 const STILL_PHOTO = { quality: 1, imageType: "jpg" as const };
+/** 4:3 + ~1920 cap only in Expo Go. Production keeps main's capture (orientation unchanged). */
+const EXPO_GO_CAPTURE_TWEAKS = __DEV__ && isExpoGoRuntime();
 
 export default function CaptureScreen() {
   const router = useRouter();
@@ -51,18 +64,31 @@ export default function CaptureScreen() {
   const [devForceDenied, setDevForceDenied] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraMountFailed, setCameraMountFailed] = useState(false);
+  const [cameraKey, setCameraKey] = useState(0);
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
+  const [pictureSizeResolved, setPictureSizeResolved] = useState(false);
+  const remountsRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [flashlightOn, setFlashlightOn] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [showCameraPreprompt, setShowCameraPreprompt] = useState(false);
+  const isFocused = useIsFocused();
+  const qaMode = isScanQaModeOn();
+  const qaLog = useScanQaLog();
+  const qaStats = qaMode ? scanQaAccuracy(qaLog.entries) : null;
 
   const isDenied =
     devForceDenied || (IS_NATIVE && permission?.status === "denied");
   const permissionLoading = IS_NATIVE && !devForceDenied && permission == null;
   const showLivePreview =
-    IS_NATIVE && !isDenied && permission?.granted === true && !cameraMountFailed;
-  const waitingForCamera = showLivePreview && !cameraReady;
+    IS_NATIVE &&
+    isFocused &&
+    !isDenied &&
+    permission?.granted === true &&
+    !cameraMountFailed;
+  const waitingForCamera =
+    showLivePreview && (!cameraReady || (EXPO_GO_CAPTURE_TWEAKS && !pictureSizeResolved));
   const shutterDisabled = isSubmitting || permissionLoading || waitingForCamera;
   const cameraLive = showLivePreview;
   const [cameraLiveSeen, setCameraLiveSeen] = useState(cameraLive);
@@ -70,8 +96,39 @@ export default function CaptureScreen() {
     setCameraLiveSeen(cameraLive);
     if (!cameraLive) {
       setCameraReady(false);
+      setPictureSizeResolved(false);
       setCameraMountFailed(false);
     }
+  }
+
+  function onCameraMountError() {
+    if (remountsRef.current < 2) {
+      remountsRef.current += 1;
+      setCameraReady(false);
+      setPictureSizeResolved(false);
+      setCameraKey((key) => key + 1);
+      return;
+    }
+    setCameraMountFailed(true);
+  }
+
+  async function onCameraReady() {
+    if (!EXPO_GO_CAPTURE_TWEAKS) {
+      setPictureSize(undefined);
+      setPictureSizeResolved(true);
+      setCameraReady(true);
+      return;
+    }
+    let size: string | undefined;
+    try {
+      const sizes = (await cameraRef.current?.getAvailablePictureSizesAsync()) ?? [];
+      size = scanPictureSize(sizes);
+    } catch {
+      size = undefined;
+    }
+    setPictureSize(size);
+    setPictureSizeResolved(true);
+    setCameraReady(true);
   }
 
   function leaveCapture() {
@@ -115,17 +172,31 @@ export default function CaptureScreen() {
       });
     } catch (caught) {
       // P1-10: offline → keep the still and match it when the phone is back online.
-      if (
-        uploadUri &&
-        isOfflineScanError(caught) &&
-        queueOfflineScan({ imageUri: uploadUri, mimeType: uploadMime ?? "image/jpeg", captureMethod })
-      ) {
-        router.replace("/(tabs)/collection");
-        return;
+      if (uploadUri && isOfflineScanError(caught)) {
+        const queuedId = queueOfflineScan({
+          imageUri: uploadUri,
+          mimeType: uploadMime ?? "image/jpeg",
+          captureMethod,
+        });
+        if (queuedId) {
+          recordScanQaOffline({ captureMethod, queueId: queuedId });
+          router.replace("/(tabs)/collection");
+          return;
+        }
       }
+      recordScanQaError({
+        captureMethod,
+        latencyMs: Date.now() - startedAt,
+        errorMessage: scanFailureMessage(caught, "Scan failed"),
+      });
       throw caught;
     }
     if (uploadUri) rememberScanCapture(result.scan.scanId, uploadUri);
+    recordScanQaFromScan({
+      scan: result.scan,
+      captureMethod,
+      latencyMs: Date.now() - startedAt,
+    });
     trackScanStarted(result.scan.scanId, captureMethod, startedAt);
     router.push(`/scan/${result.scan.scanId}`);
   }
@@ -279,11 +350,13 @@ export default function CaptureScreen() {
         />
       ) : (
         <CameraSurface
+          cameraKey={cameraKey}
           cameraRef={cameraRef}
           enableLivePreview={showLivePreview}
           flashlightOn={flashlightOn}
-          onCameraReady={() => setCameraReady(true)}
-          onMountError={() => setCameraMountFailed(true)}
+          pictureSize={pictureSize}
+          onCameraReady={() => void onCameraReady()}
+          onMountError={onCameraMountError}
         />
       )}
 
@@ -323,6 +396,22 @@ export default function CaptureScreen() {
             </Text>
           </Pressable>
         </View>
+      ) : null}
+
+      {qaMode && qaStats ? (
+        <Pressable
+          accessibilityLabel="Open scan QA log"
+          accessibilityRole="button"
+          onPress={() => router.push("/scan-qa-log")}
+          style={styles.qaBanner}
+        >
+          <Text style={styles.qaBannerLabel}>
+            QA  {qaStats.total} logged
+            {qaStats.scored > 0
+              ? ` · ${qaStats.correct}/${qaStats.scored} correct`
+              : " · mark each result Correct or Wrong"}
+          </Text>
+        </Pressable>
       ) : null}
 
       {!isDenied && !showCameraPreprompt ? (
@@ -385,17 +474,21 @@ async function takeStillPhoto(camera: CameraView | null): Promise<string | null>
 }
 
 interface CameraSurfaceProps {
+  cameraKey: number;
   cameraRef: RefObject<CameraView | null>;
   enableLivePreview: boolean;
   flashlightOn: boolean;
+  pictureSize?: string;
   onCameraReady: () => void;
   onMountError: () => void;
 }
 
 function CameraSurface({
+  cameraKey,
   cameraRef,
   enableLivePreview,
   flashlightOn,
+  pictureSize,
   onCameraReady,
   onMountError,
 }: CameraSurfaceProps) {
@@ -414,13 +507,17 @@ function CameraSurface({
       >
         {enableLivePreview ? (
           <CameraView
+            key={cameraKey}
             ref={cameraRef}
+            animateShutter={false}
             enableTorch={flashlightOn}
             facing="back"
             mode="picture"
             mute
             onCameraReady={onCameraReady}
             onMountError={onMountError}
+            pictureSize={EXPO_GO_CAPTURE_TWEAKS ? pictureSize : undefined}
+            ratio={EXPO_GO_CAPTURE_TWEAKS && Platform.OS === "android" ? ANDROID_SCAN_CAMERA_RATIO : undefined}
             style={StyleSheet.absoluteFill}
           />
         ) : null}
@@ -542,6 +639,15 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   devToggleLabel: { color: colors.accent, fontSize: 12, fontWeight: "700" },
+  qaBanner: {
+    marginHorizontal: space.lg,
+    marginBottom: space.sm,
+    backgroundColor: colors.accentSoft,
+    borderRadius: 12,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+  },
+  qaBannerLabel: { color: colors.accent, fontSize: 13, fontWeight: "700", textAlign: "center" },
   toolbar: {
     flexDirection: "row",
     alignItems: "center",

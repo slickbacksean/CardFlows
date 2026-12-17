@@ -44,6 +44,7 @@ import {
   type ScanImageMimeType,
 } from "@cardflow/shared";
 import { Platform } from "react-native";
+import Constants from "expo-constants";
 import { FEATURE_DISABLED_CODE } from "@cardflow/shared";
 import { rememberDeviceItemIds } from "./device-item-index";
 import { markLivestreamDisabled } from "./feature-flags";
@@ -56,6 +57,14 @@ function defaultApiUrl(): string {
   return "http://127.0.0.1:3001";
 }
 
+function metroHost(): string | null {
+  const hostUri = Constants.expoConfig?.hostUri;
+  if (typeof hostUri === "string" && hostUri.trim()) return hostUri.trim();
+  const linking = Constants.linkingUri;
+  if (typeof linking === "string" && linking.trim()) return linking.trim();
+  return null;
+}
+
 /** Resolved when a request is made. Expo Go may not know the device until then. */
 export function apiUrl(): string {
   return resolveClientApiUrl({
@@ -64,6 +73,8 @@ export function apiUrl(): string {
     isDev: __DEV__,
     isPhysical: isPhysicalRuntime(),
     defaultUrl: defaultApiUrl(),
+    metroHost: metroHost(),
+    allowMetroDevApi: process.env.EXPO_PUBLIC_DEV_API_VIA_METRO === "1",
   });
 }
 

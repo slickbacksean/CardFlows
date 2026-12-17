@@ -20,6 +20,7 @@ import {
 import { apiErrorStatus, createScan } from "./api";
 import { createRequestId } from "./request-id";
 import { rememberScanCapture } from "./scan-capture";
+import { recordScanQaFromScan } from "./scan-qa-log";
 
 /**
  * P1-10: scans taken offline. The still is already downscaled and re-encoded without metadata
@@ -110,21 +111,21 @@ export function isOfflineScanError(error: unknown): boolean {
   return shouldRetryWrite(apiErrorStatus(error));
 }
 
-/** Keep an offline still for later. Returns false when the queue is full or the copy failed. */
+/** Keep an offline still for later. Returns the queue id, or null when full / copy failed. */
 export function queueOfflineScan(input: {
   imageUri: string;
   mimeType: string;
   captureMethod: "camera_photo" | "manual_scan";
-}): boolean {
-  if (!canQueueScan(load())) return false;
+}): string | null {
+  if (!canQueueScan(load())) return null;
   const id = createRequestId();
   try {
     const dest = new File(queueDir(), `${id}.jpg`);
     new File(input.imageUri).copy(dest);
     save(enqueueScan(load(), { id, fileUri: dest.uri, mimeType: input.mimeType, captureMethod: input.captureMethod }));
-    return true;
+    return id;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -149,6 +150,12 @@ export async function flushScanQueue(): Promise<void> {
           idempotencyKey: item.id,
         });
         save(markScanReady(load(), item.id, result.scan.scanId));
+        recordScanQaFromScan({
+          scan: result.scan,
+          captureMethod: item.captureMethod,
+          latencyMs: Date.now() - Date.parse(item.capturedAt),
+          queueId: item.id,
+        });
       } catch (error) {
         if (isSignupRequiredError(error)) {
           // A guest (e.g. signed out with a queued still): keep it queued for after sign-up; the prompt is showing (api.ts).
