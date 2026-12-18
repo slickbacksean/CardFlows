@@ -6,16 +6,19 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
-  bestObbBox,
   cropOrientedBox,
   emptyObbPhashResult,
   matchRgbPhash,
+  MULTI_CARD_SCAN_MAX,
   recognitionFromPhashMatches,
   rgbPerceptualHash,
   type CardCatalogProvider,
   type CardFlowNormalizedRecognitionResult,
   type CardRecognitionProvider,
+  type ObbBox,
+  type ObbDetector,
   type PhashIndex,
+  type RecognitionDetection,
   type RecognitionImageMimeType,
   type RgbBitmap,
   type TcgdexCard,
@@ -392,34 +395,52 @@ export function recognitionFromNamedPrint(
   };
 }
 
-/**
- * Capture stills: crop the card, read the printed name, then pick that
- * print with OpenCLIP. A Supporter whose title does not OCR still resolves
- * from the collector fraction (`078/084`) plus the printed set size.
- * Phone photos of official art stay too far apart for an unfiltered hash.
- */
-export async function identifyLiveCaptureStill(input: {
-  image: Uint8Array;
-  mimeType: RecognitionImageMimeType;
-  fallback: CardRecognitionProvider;
-  openclip: LiveIdentityOpenclipClient | null;
-  catalog?: CardCatalogProvider | null;
-  env?: NodeJS.Dict<string | undefined>;
-  index?: PhashIndex | null;
-  recognizeText?: (png: Uint8Array) => Promise<string>;
-}): Promise<CardFlowNormalizedRecognitionResult> {
-  if (!input.openclip && !input.catalog) {
-    return input.fallback.identifyCard({ image: input.image, mimeType: input.mimeType });
-  }
-  const bitmap = await decodeScanStill(input.image, input.mimeType);
-  if (!bitmap) return input.fallback.identifyCard({ image: input.image, mimeType: input.mimeType });
-  const detector = createObbDetectorFromEnv(input.env);
-  const best = bestObbBox(await detector.detect(bitmap));
-  if (!best) return emptyObbPhashResult(0);
+function unresolvedBoxDetection(): RecognitionDetection {
+  return {
+    confidence: null,
+    matchLevel: "unresolved",
+    vendorCardId: null,
+    name: null,
+    setName: null,
+    number: null,
+    language: null,
+    fields: [],
+    candidates: [],
+    cropBox: null,
+  };
+}
+
+/** A box the in-house matcher finished at High, and not an ambiguous margin. */
+function highResolution(result: CardFlowNormalizedRecognitionResult): RecognitionDetection | null {
+  if (!result.ok || result.error) return null;
+  const detection = result.detections[0];
+  if (!detection) return null;
+  if (detection.confidence !== "High" || detection.matchLevel === "ambiguous") return null;
+  return detection;
+}
+
+function rankedStillBoxes(boxes: ObbBox[]): ObbBox[] {
+  return [...boxes].sort((left, right) => right.score - left.score).slice(0, MULTI_CARD_SCAN_MAX);
+}
+
+async function identifyOneStillBox(
+  input: {
+    image: Uint8Array;
+    mimeType: RecognitionImageMimeType;
+    fallback: CardRecognitionProvider;
+    openclip: LiveIdentityOpenclipClient | null;
+    catalog?: CardCatalogProvider | null;
+    env?: NodeJS.Dict<string | undefined>;
+    index?: PhashIndex | null;
+    recognizeText?: (png: Uint8Array) => Promise<string>;
+  },
+  bitmap: RgbBitmap,
+  box: ObbBox,
+): Promise<CardFlowNormalizedRecognitionResult> {
   // The still detector's small angle skews a nearly upright phone photo and
   // drops the printed name out of the crop. Keep a real tilt.
-  const angle = Math.abs(best.angle) < 0.2 ? 0 : best.angle;
-  const crop = cropOrientedBox(bitmap, { ...best, angle });
+  const angle = Math.abs(box.angle) < 0.2 ? 0 : box.angle;
+  const crop = cropOrientedBox(bitmap, { ...box, angle });
   const tight = crop.width * crop.height < bitmap.width * bitmap.height * 0.92;
   const png = encodePngStill(crop);
   const ocrBitmap = bitmapForOcr(crop);
@@ -441,4 +462,51 @@ export async function identifyLiveCaptureStill(input: {
   const index = input.index === undefined ? loadOptionalPhashIndex(input.env) : input.index;
   if (!index) return input.fallback.identifyCard({ image: input.image, mimeType: input.mimeType });
   return recognitionFromPhashMatches(matchRgbPhash(rgbPerceptualHash(crop), index));
+}
+
+/**
+ * Capture stills: crop each detected card, read the printed name, then pick
+ * that print with OpenCLIP. A Supporter whose title does not OCR still resolves
+ * from the collector fraction (`078/084`) plus the printed set size.
+ * Phone photos of official art stay too far apart for an unfiltered hash.
+ *
+ * One box keeps the previous single-card result. Several boxes are each
+ * resolved. A box that does not finish at High stays on the result as
+ * unresolved, so the CardSight gate does not treat a partial multi-card
+ * scan as confident.
+ */
+export async function identifyLiveCaptureStill(input: {
+  image: Uint8Array;
+  mimeType: RecognitionImageMimeType;
+  fallback: CardRecognitionProvider;
+  openclip: LiveIdentityOpenclipClient | null;
+  catalog?: CardCatalogProvider | null;
+  env?: NodeJS.Dict<string | undefined>;
+  index?: PhashIndex | null;
+  recognizeText?: (png: Uint8Array) => Promise<string>;
+  /** Tests inject the detector. Production builds it from env. */
+  detector?: ObbDetector;
+}): Promise<CardFlowNormalizedRecognitionResult> {
+  if (!input.openclip && !input.catalog) {
+    return input.fallback.identifyCard({ image: input.image, mimeType: input.mimeType });
+  }
+  const bitmap = await decodeScanStill(input.image, input.mimeType);
+  if (!bitmap) return input.fallback.identifyCard({ image: input.image, mimeType: input.mimeType });
+  const detector = input.detector ?? createObbDetectorFromEnv(input.env);
+  const boxes = rankedStillBoxes(await detector.detect(bitmap));
+  if (boxes.length === 0) return emptyObbPhashResult(0);
+  if (boxes.length === 1) return identifyOneStillBox(input, bitmap, boxes[0]!);
+  const detections: RecognitionDetection[] = [];
+  for (const box of boxes) {
+    const one = await identifyOneStillBox(input, bitmap, box);
+    detections.push(highResolution(one) ?? unresolvedBoxDetection());
+  }
+  return {
+    provider: "obb_phash",
+    ok: true,
+    vendorRequestId: null,
+    processingTimeMs: null,
+    detections,
+    error: null,
+  };
 }

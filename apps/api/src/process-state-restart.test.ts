@@ -38,13 +38,13 @@ function reopen(sqlitePath: string) {
   return store;
 }
 
-function spy(name: string) {
+function spy(name: string, scenario: "high-confidence" | "no-card" = "high-confidence") {
   const calls: IdentifyCardRequest[] = [];
   const provider: CardRecognitionProvider = {
     name: name as never,
     async identifyCard(req) {
       calls.push(req);
-      return { ...identifyCardMock("high-confidence"), provider: name } as never;
+      return { ...identifyCardMock(scenario), provider: name } as never;
     },
   };
   return { calls, provider };
@@ -73,7 +73,7 @@ describe("restart-critical process state survives a new createApp on the same SQ
     store.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-17T00:00:00.000Z");
     const firstSight = spy("cardsight");
     const app = createApp(store, {
-      recognition: spy("mock").provider,
+      recognition: spy("mock", "no-card").provider,
       cardSight: firstSight.provider,
       liveIdentifyEnabled: true,
       serverCache: false,
@@ -89,7 +89,7 @@ describe("restart-critical process state survives a new createApp on the same SQ
     store2.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-17T00:00:00.000Z");
     const secondSight = spy("cardsight");
     const app2 = createApp(store2, {
-      recognition: spy("mock").provider,
+      recognition: spy("mock", "no-card").provider,
       cardSight: secondSight.provider,
       liveIdentifyEnabled: true,
       serverCache: false,
@@ -158,7 +158,7 @@ describe("restart-critical process state survives a new createApp on the same SQ
     store.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-17T00:00:00.000Z");
     const firstSight = spy("cardsight");
     const app = createApp(store, {
-      recognition: spy("mock").provider,
+      recognition: spy("mock", "no-card").provider,
       cardSight: firstSight.provider,
       liveIdentifyEnabled: true,
       serverCache: true,
@@ -173,7 +173,7 @@ describe("restart-critical process state survives a new createApp on the same SQ
     store2.ageConfirmations.confirm(DEFAULT_INVITED_USER_ID, AGE_GATE_VERSION, "2026-10-17T00:00:00.000Z");
     const secondSight = spy("cardsight");
     const app2 = createApp(store2, {
-      recognition: spy("mock").provider,
+      recognition: spy("mock", "no-card").provider,
       cardSight: secondSight.provider,
       liveIdentifyEnabled: true,
       serverCache: true,

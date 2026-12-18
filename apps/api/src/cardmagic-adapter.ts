@@ -5,7 +5,7 @@
  *
  * Docs: https://cardsight.ai/solutions/cardmagic
  */
-import { CARDSIGHT_BASE_URL } from "./cardsight-adapter";
+import { CARDSIGHT_BASE_URL, cardSightRequestNeverSent } from "./cardsight-adapter";
 import { unzipCardMagicArchive } from "./cardmagic-zip";
 
 export const CARDMAGIC_TIMEOUT_MS = 8_000;
@@ -35,7 +35,15 @@ export interface CardMagicCard {
 
 export type CardMagicResult =
   | { ok: true; cards: CardMagicCard[]; elapsedMs: number; count: number }
-  | { ok: false; reason: CardMagicFailReason; httpStatus?: number; message?: string; elapsedMs: number };
+  | {
+      ok: false;
+      reason: CardMagicFailReason;
+      httpStatus?: number;
+      message?: string;
+      elapsedMs: number;
+      /** True only when the request clearly never reached CardSight. */
+      neverSent?: boolean;
+    };
 
 export interface CardMagicAdapterOptions {
   apiKey: string;
@@ -54,7 +62,11 @@ export interface CardMagicProcessInput {
   fileName?: string;
 }
 
-function fail(reason: CardMagicFailReason, started: number, extra?: { httpStatus?: number; message?: string }): CardMagicResult {
+function fail(
+  reason: CardMagicFailReason,
+  started: number,
+  extra?: { httpStatus?: number; message?: string; neverSent?: boolean },
+): CardMagicResult {
   return { ok: false, reason, elapsedMs: Date.now() - started, ...extra };
 }
 
@@ -165,9 +177,10 @@ export function createCardMagicClient(options: CardMagicAdapterOptions) {
         const aborted =
           (error instanceof Error && error.name === "AbortError") ||
           (typeof error === "object" && error !== null && "name" in error && (error as { name: string }).name === "AbortError");
-        if (aborted) return fail("timeout", started, { message: "CardMagic timed out" });
+        if (aborted) return fail("timeout", started, { message: "CardMagic timed out", neverSent: false });
         return fail("error", started, {
           message: error instanceof Error ? error.message.slice(0, 200) : "CardMagic error",
+          neverSent: cardSightRequestNeverSent(error),
         });
       } finally {
         clearTimeout(timer);

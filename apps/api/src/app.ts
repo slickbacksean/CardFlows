@@ -30,8 +30,16 @@ import {
   type SocialTokenVerifier,
 } from "./social-auth";
 import type { CardMagicClient } from "./cardmagic-adapter";
-import { cardMagicCornersToExtraShots, tryCardMagicForGrade, type GradeCropPath } from "./grade-cardmagic";
+import { cardMagicCornersToExtraShots, tryCardMagicForGrade, type GradeCardMagicAttempt, type GradeCropPath } from "./grade-cardmagic";
 import { canCardMagicUseBudget, consumeCardSightBudget, releaseCardSightBudget } from "./cardsight-budget";
+import {
+  cardSightFailureCode,
+  cardSightRequestNeverSent,
+  cardSightReservationRefunds,
+  inHouseScanIsConfident,
+  logCardSightScanFallback,
+  recognitionAfterCardSightMiss,
+} from "./cardsight-adapter";
 import { ALLOWANCE_TOMBSTONE_TTL_MS, allowanceTombstoneKey, normalizeEmail, type DeletionAuditKind } from "./account-store";
 import { routePath } from "hono/route";
 import { CARDSIGHT_CONSENT_VERSION, INVITED_USERS, EMAIL_CODE_LIFETIME_SENDS, EMAIL_SENDS_PER_ADDRESS_PER_DAY, UNVERIFIED_ACCOUNT_TTL_DAYS, EMAIL_CODE_LENGTH, EMAIL_RESEND_COOLDOWN_MS, EMAIL_UNVERIFIED_CODE, EMAIL_VERIFICATION_COPY, EMAIL_VERIFICATION_TTL_MS, isEmailCode, passwordResetEmailText, verificationEmailText, quotaAnchor, quotaPeriodFor, ACCOUNT_AUTH_COPY, ACCOUNT_DELETION_COPY, PASSWORD_RESET_TTL_MS, GUEST_MINT_WINDOW_MS, GUEST_SESSION_TTL_MS, isValidEmail, passwordProblem, GUEST_USER_PREFIX, SIGNUP_REQUIRED_CODE, guestIdentity, guestRouteBlockReason, isGuestUserId, isHot, parsePerfBatch, signupMessage, type SignupReason } from "@cardflow/shared";
@@ -551,6 +559,8 @@ export interface CreateAppOptions {
    * `identityCropJpeg` is present; pHash remains the fallback. Never Gemini.
    */
   liveIdentityOpenclip?: LiveIdentityOpenclipClient | null;
+  /** Tests: still-photo detector. Production builds one from env inside the scan. */
+  stillDetector?: ObbDetector;
   /**
    * Debug-only per-stage livestream timing (log lines + GET /v1/livestream/timing).
    * Defaults to `CARD_FLOW_LIVESTREAM_TIMING=1`; off unless set, including production.
@@ -899,6 +909,7 @@ export function createApp(
   );
   const livestreamIdentityIndex = options.livestreamIdentityIndex ?? null;
   const liveIdentityOpenclip = options.liveIdentityOpenclip ?? null;
+  const stillDetector = options.stillDetector;
   const livestreamTiming =
     options.livestreamTiming ?? process.env.CARD_FLOW_LIVESTREAM_TIMING?.trim() === "1";
   const livestreamTimingLog = createLiveScanTimingLog(500);
@@ -3129,13 +3140,15 @@ export function createApp(
             fallback: recognitionProvider,
             openclip: liveIdentityOpenclip,
             catalog,
+            detector: stillDetector,
           });
         // Policy Reviewer (Oct 17): CardSight only for an account that attested 18+ AND has
         // current consent. Guests never (cap 0 too), whatever consent they send.
-        // Sean: the photo goes to CardSight only with this user's current consent, checked here,
-        // right before the adapter. Without it (or if CardSight misses) the local matcher runs.
-        // Backend review M5: also only while this user's monthly CardSight cap has room. A use is
-        // taken only when the adapter is actually called (not for cache hits).
+        // The in-house matcher runs first. CardSight is one fallback call when that
+        // result is not confident, and only with this user's current consent, checked
+        // here. No consent, over the cap, or CardSight off returns the in-house result.
+        // Backend review M5: a use is taken only when the adapter is actually called
+        // (not for cache hits, and not when the in-house result is already confident).
         const monthKey = cardSightMonthKey(now());
         const userCap = isGuestUserId(userId) ? CARDSIGHT_GUEST_MONTHLY_CAP : cardSightUserCaps.signedIn;
         const cardSight =
@@ -3148,29 +3161,44 @@ export function createApp(
             ? options.cardSight
             : null;
         // Reserve the per-user cap before the vendor call so concurrent scans cannot
-        // overshoot. Release on a miss so errors/timeouts still don't count.
+        // overshoot. A timeout or any HTTP response keeps the slot. Refund only when
+        // the request never reached CardSight. A throw is logged and swallowed: the
+        // scan returns the in-house answer, or a low-confidence not-sure result.
         // Global budget is reserved inside the adapter the same way.
-        const runLive = cardSight
-          ? async () => {
-              if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return runLocal();
-              try {
-                const first = await cardSight.identifyCard(identifyRequest);
-                if (first.ok) return first;
-                store.consents.releaseMonthlyUse(userId, monthKey);
-                return runLocal();
-              } catch (error) {
-                store.consents.releaseMonthlyUse(userId, monthKey);
-                throw error;
-              }
-            }
-          : runLocal;
-        recognition = recognitionCache
-          ? await recognitionCache.getOrIdentify(
-              { bytes: identify.image, mimeType: identify.mimeType },
-              cardSight ? `cardsight+${recognitionProvider.name}` : recognitionProvider.name,
-              runLive,
-            )
-          : await runLive();
+        const runVendor = async (local: CardFlowNormalizedRecognitionResult) => {
+          if (!store.consents.takeMonthlyUse(userId, monthKey, userCap)) return local;
+          try {
+            const vendor = await cardSight!.identifyCard(identifyRequest);
+            if (vendor.ok && vendor.detections.length > 0) return vendor;
+            const refunded = cardSightReservationRefunds(vendor);
+            if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+            logCardSightScanFallback({ code: vendor.error?.code ?? "NO_MATCH", refunded });
+            return recognitionAfterCardSightMiss(local);
+          } catch (error) {
+            const refunded = cardSightRequestNeverSent(error);
+            if (refunded) store.consents.releaseMonthlyUse(userId, monthKey);
+            logCardSightScanFallback({ code: cardSightFailureCode(error), refunded });
+            return recognitionAfterCardSightMiss(local);
+          }
+        };
+        // In-house is cached on its own key and always resolved before any
+        // CardSight answer. The vendor cache is consulted only after the
+        // in-house gate fails, so a stored CardSight hit cannot skip the matcher.
+        const scanImage = { bytes: identify.image, mimeType: identify.mimeType };
+        const local = recognitionCache
+          ? await recognitionCache.getOrIdentify(scanImage, recognitionProvider.name, runLocal)
+          : await runLocal();
+        if (!cardSight || inHouseScanIsConfident(local)) {
+          recognition = local;
+        } else {
+          recognition = recognitionCache
+            ? await recognitionCache.getOrIdentify(
+                scanImage,
+                `cardsight+${recognitionProvider.name}`,
+                () => runVendor(local),
+              )
+            : await runVendor(local);
+        }
       } else {
         const identifyRequest: IdentifyCardRequest = {
           image: identify.image,
@@ -3711,7 +3739,9 @@ export function createApp(
       const monthKey = cardSightMonthKey(now());
       const userCap = isGuestUserId(userId) ? CARDSIGHT_GUEST_MONTHLY_CAP : cardSightUserCaps.signedIn;
       // Sean (Oct 18): CardMagic for saved grade photos when enabled + consented; else local finder.
-      const magic = await tryCardMagicForGrade({
+      let magic: GradeCardMagicAttempt;
+      try {
+        magic = await tryCardMagicForGrade({
         gate: {
           client: cardMagic,
           mayCall:
@@ -3726,7 +3756,8 @@ export function createApp(
             const used = store.getVendorQuotaUsage("cardsight", monthKey);
             return canCardMagicUseBudget(used, cardSightMonthlyBudget, cardMagicIdReserve);
           },
-          // Peek before the call; charge only after a successful CardMagic response.
+          // Peek before the call. A timeout or HTTP response keeps the reserved slot.
+          // Refund only when the request never reached CardSight.
           budgetRemaining: () =>
             cardSightMonthlyBudget == null ||
             store.getVendorQuotaUsage("cardsight", monthKey) < cardSightMonthlyBudget,
@@ -3751,6 +3782,14 @@ export function createApp(
         still: parsed.still,
         side: parsed.side,
       });
+      } catch (error) {
+        // Refund already happened inside tryCardMagicForGrade for a request
+        // that never left. A throw must not skip the local card finder.
+        console.info(
+          `grade-cardmagic side=${parsed.side} path=local reason=throw refunded=${cardSightRequestNeverSent(error)}`,
+        );
+        magic = { path: "local", reason: "error" };
+      }
       let cropPath: GradeCropPath = "local";
       let stillForStage = parsed.still;
       let result;
