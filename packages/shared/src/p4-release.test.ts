@@ -39,6 +39,7 @@ type AppConfigModule = {
   releaseEnvErrors: (env: Record<string, string | undefined>) => string[];
   RELEASE_ENV_KEYS: Record<"apiUrl" | "sentryDsn" | "posthogKey" | "posthogHost", string>;
   PUBLIC_ENV_VARS: ReadonlyArray<{ name: string; profiles: readonly string[]; enforced?: true }>;
+  gitShaForExtra: (env?: Record<string, string | undefined>) => string | null;
 };
 // Loaded by path at runtime: app.config.ts lives outside this package's tsconfig rootDir.
 let mobileConfig: AppConfigModule;
@@ -55,7 +56,7 @@ beforeAll(async () => {
 
 function withEnv<T>(env: Record<string, string>, run: () => T): T {
   const before = { ...process.env };
-  for (const key of ["APP_ENV", "EXPO_PUBLIC_APP_ENV", ...Object.values(RELEASE_ENV_KEYS), "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING", "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT", "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TCGPLAYER_LINK"]) delete process.env[key];
+  for (const key of ["APP_ENV", "EXPO_PUBLIC_APP_ENV", ...Object.values(RELEASE_ENV_KEYS), "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING", "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_PRICE_SNAPSHOT", "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TCGPLAYER_LINK", "EXPO_PUBLIC_DEV_API_VIA_METRO", "EXPO_PUBLIC_GIT_SHA", "EAS_BUILD_GIT_COMMIT_HASH"]) delete process.env[key];
   Object.assign(process.env, env);
   try {
     return run();
@@ -263,6 +264,16 @@ describe("P4: EAS profiles and env layout", () => {
       /EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING must not be set in production/,
     );
     expect(withEnv({ APP_ENV: "preview", ...url, EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TIMING: "1" }, () => build(CTX)).extra?.appEnv).toBe("preview");
+    expect(() => withEnv({ APP_ENV: "production", ...url, EXPO_PUBLIC_DEV_API_VIA_METRO: "1" }, () => build(CTX))).toThrow(
+      /EXPO_PUBLIC_DEV_API_VIA_METRO must not be set in production/,
+    );
+  });
+
+  it("injects extra.gitSha so Expo Go QA logs are not null", () => {
+    expect(mobileConfig.gitShaForExtra({ EXPO_PUBLIC_GIT_SHA: "deadbeefcafebabe" })).toBe("deadbeefcafe");
+    expect(mobileConfig.gitShaForExtra({ EAS_BUILD_GIT_COMMIT_HASH: "abc1234def567" })).toBe("abc1234def56");
+    const built = withEnv({ EXPO_PUBLIC_GIT_SHA: "c0ffee123456" }, () => mobileConfig.default(CTX));
+    expect(built.extra?.gitSha).toBe("c0ffee123456".slice(0, 12));
   });
 
   it("app.config never copies a value into extra", () => {
@@ -313,6 +324,16 @@ describe("P4: EAS profiles and env layout", () => {
     expect(resolveClientApiUrl({ configured: "", platform: "android", isDev: true, isPhysical: false, defaultUrl: "http://10.0.2.2:3001" })).toBe(
       "http://10.0.2.2:3001",
     );
+    expect(
+      resolveClientApiUrl({
+        configured: "",
+        platform: "android",
+        isDev: true,
+        isPhysical: true,
+        defaultUrl: "http://10.0.2.2:3001",
+        metroHost: "192.168.1.8:8081",
+      }),
+    ).toBe("http://10.0.2.2:3001");
     const layout = read("apps/mobile/app/_layout.tsx");
     expect(layout).toContain("releaseApiUrlProblem({ configured: process.env.EXPO_PUBLIC_API_URL, isDev: __DEV__ })");
     expect(layout).toContain("if (RELEASE_API_URL_PROBLEM) return <ReleaseConfigErrorScreen />;");

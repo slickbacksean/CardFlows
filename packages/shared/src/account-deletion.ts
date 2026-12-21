@@ -88,6 +88,7 @@ export function isAccountDeletionConfirmed(typed: string): boolean {
 export const LOCAL_ACCOUNT_WIPE_STEPS = [
   "write_queue",
   "scan_queue",
+  "scan_qa_log",
   // Backend review M2: the grade-flow photo files (camera stills, crops, freeze frame) go before
   // the session state that points at them is reset (reset() alone only clears memory).
   "grade_photos",

@@ -50,6 +50,12 @@ export const PUBLIC_ENV_VARS: ReadonlyArray<{
   { name: "EXPO_PUBLIC_CARD_FLOW_IAP_ENABLED", purpose: "In-app purchases (true/1; off hides every price)", profiles: APP_ENVS },
   { name: "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TCGPLAYER_LINK", purpose: "HUD shows See prices on TCGplayer instead of estimate (=1)", profiles: APP_ENVS },
   { name: "EXPO_PUBLIC_CARD_FLOW_LIVESTREAM_TEMPORAL_VOTING", purpose: "Multi-frame temporal voting (=1; averages similarities across hold)", profiles: APP_ENVS },
+  {
+    name: "EXPO_PUBLIC_DEV_API_VIA_METRO",
+    purpose: "Opt-in: Expo Go on a phone uses Metro :8081 (local API). Unset never silently tests a local API. Accuracy runs set EXPO_PUBLIC_API_URL instead (=1)",
+    profiles: ["development", "preview"],
+    enforced: true,
+  },
 ];
 
 type Env = Record<string, string | undefined>;
@@ -124,6 +130,23 @@ export function releaseEnvErrors(env: Env): string[] {
   return errors;
 }
 
+/** Expo config runs in Node. Injected into `extra` so Expo Go can log a real git SHA. */
+export function gitShaForExtra(env: Env = process.env): string | null {
+  const fromEnv = (env.EAS_BUILD_GIT_COMMIT_HASH ?? env.EXPO_PUBLIC_GIT_SHA ?? "").trim();
+  if (fromEnv) return fromEnv.slice(0, 12);
+  try {
+    // Node-only. `require` is declared locally so mobile tsc (no @types/node) still passes.
+    const nodeRequire = (0, eval)("require") as (id: string) => {
+      execFileSync: (file: string, args: readonly string[], opts: { encoding: string }) => string;
+    };
+    return nodeRequire("node:child_process")
+      .execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { encoding: "utf8" })
+      .trim();
+  } catch {
+    return null;
+  }
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => {
   const errors = releaseEnvErrors(process.env);
   if (errors.length > 0) throw new Error(`CardFlow release config:\n- ${errors.join("\n- ")}`);
@@ -144,6 +167,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...config.extra,
       appEnv: release.appEnv,
       release,
+      gitSha: gitShaForExtra(process.env),
     },
   };
 };

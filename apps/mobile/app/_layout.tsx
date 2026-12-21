@@ -137,6 +137,7 @@ function AppRoot() {
           options={{ headerShown: false, animation: "fade", gestureEnabled: true }}
         />
         <Stack.Screen name="scan/[scanId]" options={{ headerShown: false }} />
+        {__DEV__ ? <Stack.Screen name="scan-qa-log" options={{ headerShown: false }} /> : null}
         <Stack.Screen name="dex/index" options={{ headerShown: false }} />
         <Stack.Screen name="dex/[setId]" options={{ headerShown: false }} />
         <Stack.Screen name="scan-summary/[scanId]" options={{ headerShown: false }} />
