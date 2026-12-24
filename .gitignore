@@ -39,3 +39,6 @@ apps/api/data/phash-index.json
 
 # Offline cardgrading Python env (P1 photo pre-grade)
 apps/api/.venv/
+
+# EAS prefers npm when this exists; this repo is pnpm.
+/package-lock.json
