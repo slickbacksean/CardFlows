@@ -57,7 +57,8 @@ const { client: liveIdentityOpenclip, reason: openclipReason } =
 const cardSightBudget = cardSightMonthlyBudgetFromEnv();
 const cardMagicIdReserve = cardMagicIdReserveFromEnv(process.env, cardSightBudget);
 const cardSight = cardSightAdapterFromEnv(process.env, {
-  // Atomic reserve before HTTP; release on a miss so errors/timeouts do not keep the slot.
+  // Atomic reserve before HTTP. Timeouts and HTTP responses keep the slot.
+  // Refund only when the request clearly never reached CardSight.
   consumeBudget: () =>
     consumeCardSightBudget({
       consume: store.consumeVendorQuota,

@@ -35,7 +35,7 @@ CARD_FLOW_CARDMAGIC_ID_RESERVE=     # calls reserved for card ID; default 600 wh
 CARD_FLOW_ALERT_WEBHOOK_URL=        # optional Slack webhook for ops alerts (including ~80% budget)
 ```
 
-CardMagic and identify share one CardSight plan counter (`vendor_quota_usage` provider `cardsight`).
+CardMagic and identify share one CardSight plan counter (`vendor_quota_usage` provider `cardsight`). If CardMagic throws during grade detect, a never-sent request is refunded and the local crop finder still runs. A throw after the request was sent keeps the slot and still falls through to that local finder.
 
 - **Card ID** may use the whole monthly cap (hard stop at the cap).
 - **CardMagic** may run only while `used < cap − reserve`. With the free-plan defaults (cap 750, reserve 600) that means CardMagic stops once total calls hit 150 for the month; ID can continue up to 750. When the reserve floor is hit, detect logs `reason=id_reserve` and uses the local card finder.
@@ -43,7 +43,7 @@ CardMagic and identify share one CardSight plan counter (`vendor_quota_usage` pr
 
 CardMagic also counts against the same per-user monthly CardSight cap as identify.
 
-**Charge-on-success (Sean, Oct 18):** both the global budget and the per-user cap are reserved atomically **before** the vendor HTTP call, then released if CardMagic (or identify) does not succeed. Errors, timeouts and 4xx/5xx do not keep a call (CardSight billing on failures is unconfirmed). Concurrent requests cannot push usage past the cap.
+**Budget (same rule as Scan a Card):** both the global budget and the per-user cap are reserved atomically **before** the vendor HTTP call. A timeout, any HTTP response (including 4xx, 5xx, and 422 no-card), and an empty body after HTTP 200 **keep** the slot — CardSight may still bill a request that reached them. The slot is refunded only when the request clearly never left this process (connection refused, DNS, TLS/connect failure). Concurrent requests cannot push usage past the cap. Scan a Card is in-house first and calls CardSight at most once, only when the in-house result is not confident; a vendor throw still returns that in-house result or a low-confidence not-sure scan.
 
 ## User copy
 

@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import type { CardCatalogProvider, RgbBitmap, TcgdexCard } from "@cardflow/shared";
+import { ciStillBitmap, type CardCatalogProvider, type CardRecognitionProvider, type ObbBox, type RgbBitmap, type TcgdexCard } from "@cardflow/shared";
+import { identifyCardMock } from "@cardflow/shared/mock";
+import { inHouseScanIsConfident } from "./cardsight-adapter";
+import { encodePngStill } from "./obb-phash-decode";
 import {
   bitmapForOcr,
   cardNameCandidatesFromOcr,
@@ -10,6 +13,7 @@ import {
   recognitionFromNamedPrint,
   tcgdexIdFromPrintedOcr,
   VisionOcrSession,
+  identifyLiveCaptureStill,
 } from "./scan-card-name";
 
 const GWYNN_TEXT = ["SUPPORTER", "Gwynn", "Discard up to 2 cards", "078/084"].join("\n");
@@ -132,5 +136,69 @@ describe("persistent Vision OCR", () => {
     await expect(session.recognize(png)).resolves.toBe("Pikachu\n078/084");
     expect(spawns).toBe(1);
     session.stop();
+  });
+
+  it("keeps a single High box and treats a partly resolved multi-card still as not confident", async () => {
+    const png = encodePngStill(ciStillBitmap("base1-58"));
+    const box = (score: number, cx: number): ObbBox => ({ cx, cy: 32, width: 20, height: 28, angle: 0, score });
+    const catalog: CardCatalogProvider = {
+      name: "mock",
+      async getCardById() { return null; },
+      async getCardBySetAndLocalId() { return null; },
+      async resolveSetByName() { return []; },
+      async listCards() { return []; },
+    };
+    let calls = 0;
+    const fallback: CardRecognitionProvider = {
+      name: "mock",
+      async identifyCard() {
+        calls += 1;
+        if (calls === 1) return { ...identifyCardMock("high-confidence"), provider: "mock" };
+        return { ...identifyCardMock("no-card"), provider: "mock" };
+      },
+    };
+    const one = await identifyLiveCaptureStill({
+      image: png,
+      mimeType: "image/png",
+      fallback,
+      openclip: null,
+      index: null,
+      catalog,
+      detector: { async detect() { return [box(0.9, 24)]; } },
+    });
+    expect(inHouseScanIsConfident(one)).toBe(true);
+    expect(one.detections).toHaveLength(1);
+
+    calls = 0;
+    const partial = await identifyLiveCaptureStill({
+      image: png,
+      mimeType: "image/png",
+      fallback,
+      openclip: null,
+      index: null,
+      catalog,
+      detector: { async detect() { return [box(0.95, 16), box(0.8, 34)]; } },
+    });
+    expect(inHouseScanIsConfident(partial)).toBe(false);
+    expect(partial.detections.some((detection) => detection.matchLevel === "unresolved")).toBe(true);
+
+    calls = 0;
+    const both = await identifyLiveCaptureStill({
+      image: png,
+      mimeType: "image/png",
+      fallback: {
+        name: "mock",
+        async identifyCard() {
+          return { ...identifyCardMock("high-confidence"), provider: "mock" };
+        },
+      } satisfies CardRecognitionProvider,
+      openclip: null,
+      index: null,
+      catalog,
+      detector: { async detect() { return [box(0.95, 16), box(0.8, 34)]; } },
+    });
+    expect(inHouseScanIsConfident(both)).toBe(true);
+    expect(both.detections).toHaveLength(2);
+    expect(both.detections.every((detection) => detection.confidence === "High")).toBe(true);
   });
 });
