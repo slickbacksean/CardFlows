@@ -16,7 +16,7 @@
 
 ## 1. What Max Buy is
 
-**Confirmed:** Max Buy is **CardFlow-owned user math** that helps a flipper answer "how much should I offer for this card?"
+**Confirmed:** Max Buy is **PokeSniper-owned user math** that helps a flipper answer "how much should I offer for this card?"
 
 It is:
 - A **guidance calculation** from user-configured rules  

@@ -18,7 +18,7 @@ A generic card scanner usually stops at “what card is this?” PokeSniper is b
 |-----------------|----------|
 | Identify a card (often without strong CRM) | Identify **and** confirm into a personal inventory system |
 | May show a price and end there | Shows available **estimates**, then applies the user’s **Max Buy** rules |
-| Little or no purchase / watchlist / cost tracking | Saves **Purchased** or **Watchlist** with CardFlow-owned records |
+| Little or no purchase / watchlist / cost tracking | Saves **Purchased** or **Watchlist** with PokeSniper-owned records |
 | Rarely helps listing prep | Supports a **reviewed listing draft** (no auto-publish) |
 
 PokeSniper’s differentiator is not claiming better recognition accuracy. Recognition is provided by CardSight and is **subject to validation**; PokeSniper never claims accuracy levels or vendor approval. The product difference is **confirmation + Max Buy + CRM + draft**, owned by PokeSniper, focused on English Pokémon singles.

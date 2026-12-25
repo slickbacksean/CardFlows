@@ -13,7 +13,7 @@
       "storageRef": "users/9f1a2b3c-4d5e-6789-abcd-ef0123456789/scans/a0b1c2d3-e4f5-4678-9012-3456789abcde.jpg",
       "source": "user_capture",
       "mimeType": "image/jpeg",
-      "provenance": "User camera photo captured in CardFlow. Not TCGdex catalog art. Not a CardSight asset."
+      "provenance": "User camera photo captured in PokeSniper. Not TCGdex catalog art. Not a CardSight asset."
     },
     "recognition": {
       "sourceFixture": "cardsight-high-confidence.json",

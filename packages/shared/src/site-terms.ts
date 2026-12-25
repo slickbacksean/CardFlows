@@ -3,6 +3,7 @@
  * website, the in-app Terms and docs/TERMS_OF_SERVICE.md never drift. Regenerate with
  * `pnpm site:build`; site-terms.test.ts fails if the committed HTML is stale.
  */
+import { NON_AFFILIATION_DISCLAIMER } from "./legal-copy";
 import { TERMS_DRAFT_BANNER, TERMS_EFFECTIVE_DATE, TERMS_SECTIONS, TERMS_VERSION } from "./terms";
 
 export function escapeHtml(s: string): string {
@@ -24,7 +25,7 @@ export function sitePage(title: string, body: string): string {
 <main>
 ${body}
 </main>
-<footer><p>PokeSniper is not affiliated with Nintendo, The Pokémon Company, Creatures Inc. or Game Freak. · <a href="mailto:support@pokesniper.app">support@pokesniper.app</a></p></footer>
+<footer><p>${escapeHtml(NON_AFFILIATION_DISCLAIMER)} · <a href="mailto:support@pokesniper.app">support@pokesniper.app</a></p></footer>
 </body>
 </html>
 `;

@@ -558,7 +558,7 @@ Empty: “Nothing watching. Confirm a card, then Watchlist.”
 
 **HoloDex pattern:** Settings-style stacked rows (their profile/performance list), not a market chart. Pushed from Settings or Detail.
 
-**Purpose:** Edit CardFlow-owned rules. Later edits **recompute** guidance on old purchases from current prefs + stored reference.
+**Purpose:** Edit PokeSniper-owned rules. Later edits **recompute** guidance on old purchases from current prefs + stored reference.
 
 Defaults: margin `0.20`, fees buffer `0.13`, condition factor `1.0` when unspecified, currency `USD`.
 
@@ -743,10 +743,15 @@ Research toggles are **visible as off**. Do not offer an in-app path to turn mar
 +------------------------------------+
 | < About                            |
 +------------------------------------+
-| PokeSniper is not affiliated with,   |
-| endorsed by, or sponsored by       |
-| Nintendo, The Pokémon Company,     |
-| or Game Freak.                     |
+| PokeSniper is an independent tool  |
+| for trading-card collectors and    |
+| resellers. It is not affiliated    |
+| with, endorsed, sponsored, or      |
+| approved by Nintendo, The Pokémon  |
+| Company, Creatures Inc., or GAME   |
+| FREAK Inc. Pokémon and related     |
+| names and imagery are trademarks   |
+| of their respective owners.        |
 |                                    |
 | Recognition is a provider.         |
 | Catalog metadata is TCGdex.        |
@@ -790,7 +795,7 @@ Today’s Home mock-scenario chips (High / Ambiguous / No card / Timeout / Rate 
 - Live camera streaming ID (HoloDex “point and scan” continuous feel is **not** PokeSniper MVP)
 - Sold / shipped / paid out warehouse screens
 - Pricing-provider market charts, PSA strips, or profit/returns
-- Auto-grade as an official cert / CardFlow-as-grader (Prepare photo **estimate** is [TAB_LAYOUT_PLAN.md](./TAB_LAYOUT_PLAN.md) §4a; PokeTrace slabs later)
+- Auto-grade as an official cert / PokeSniper-as-grader (Prepare photo **estimate** is [TAB_LAYOUT_PLAN.md](./TAB_LAYOUT_PLAN.md) §4a; PokeTrace slabs later)
 - Multi-TCG set browser
 - Paywall, Pro, CSV export (clipboard-only for beta)
 

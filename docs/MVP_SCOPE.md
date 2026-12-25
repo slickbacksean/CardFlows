@@ -26,7 +26,7 @@ PokeSniper helps you scan an English Pokémon single, confirm what it is, see a 
 - Display of **available price estimate data** when a pricing source is configured (pricing provider is TBD — Validation item).
 - **Max Buy** calculation from user-configured pricing rules owned by PokeSniper (e.g. target margin, fees buffer, condition adjustment — exact rule fields are Assumptions pending founder decision).
 - User actions: **Purchased** or **Watchlist**.
-- CardFlow-owned **CRM / inventory**: scans, confirmations, price snapshots, purchases, all-in cost, inventory, drafts, user preferences.
+- PokeSniper-owned **CRM / inventory**: scans, confirmations, price snapshots, purchases, all-in cost, inventory, drafts, user preferences.
 - User creates a **reviewed listing draft** inside PokeSniper (no automatic publication).
 - Focus on **English raw Pokémon singles** unless the founder expands later.
 

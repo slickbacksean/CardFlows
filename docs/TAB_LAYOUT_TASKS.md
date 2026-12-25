@@ -116,7 +116,7 @@ Follow: [TAB_LAYOUT_PLAN.md](./TAB_LAYOUT_PLAN.md) §3.
 Touch: [apps/mobile/app/(tabs)/shop.tsx](../apps/mobile/app/(tabs)/shop.tsx).
 
 - Title `Shop`.
-- Constraint: `CardFlow does not open a marketplace or publish listings.`
+- Constraint: `PokeSniper does not open a marketplace or publish listings.`
 - Three rows: Buy / Sell / Supplies. Supplies disabled, meta `Later`.
 - No product grid, cart, prices, or seller names.
 
@@ -148,7 +148,7 @@ Follow: [TAB_LAYOUT_PLAN.md](./TAB_LAYOUT_PLAN.md) §4.
 
 Touch: [apps/mobile/app/(tabs)/grading.tsx](../apps/mobile/app/(tabs)/grading.tsx).
 
-- Title `Grading`. Constraint: `CardFlow does not auto-grade.`
+- Title `Grading`. Constraint: `PokeSniper does not auto-grade.`
 - Underlined segments `Prepare | Submitted | Returned` (same pattern as Collection).
 - Each segment has an empty state from the plan (Prepare can wait until Task 9 for the purchased list).
 
@@ -258,7 +258,7 @@ Touch: [apps/mobile/app/(tabs)/scan-tab.tsx](../apps/mobile/app/(tabs)/scan-tab.
 - [x] Done.
 
 - Band under the chrome (Brickify position): catalog thumb, name, stacked **Reference** (you typed) and **Max Buy** (guidance).
-- Caption: `CardFlow overlay · not a market`.
+- Caption: `PokeSniper overlay · not a market`.
 - Do **not** add PSA 9 / PSA 10 (or Raw live) figures.
 - Empty overlay copy from §2c until a card is confirmed. `[ Scan a still photo ]` → Capture.
 
@@ -299,7 +299,7 @@ Do **not** start after this list until the five tabs match [TAB_LAYOUT_PLAN.md](
 | Real WebView + overlay wired to a confirmed card | Superseded: overlay identity comes from live video, not Confirm-from-Capture |
 | Live CardSight / official PSA cert API | Never as Capture identify. Prepare slab comps are PokeTrace ([GRADING_PREPARE_TASKS.md](./GRADING_PREPARE_TASKS.md)). Never a live PSA account |
 | CSV, publish, auto-bid, scrape | Do not build |
-| Official cert / CardFlow-as-grader / casecomp or tcg-oracle source | Photo estimate + PokeTrace only — [GRADING_PREPARE_TASKS.md](./GRADING_PREPARE_TASKS.md) |
+| Official cert / PokeSniper-as-grader / casecomp or tcg-oracle source | Photo estimate + PokeTrace only — [GRADING_PREPARE_TASKS.md](./GRADING_PREPARE_TASKS.md) |
 | Screenshot / still of the livestream as identify | [ROADMAP.md](./ROADMAP.md) — forbidden |
 | In-stream YOLO + card-identity + PokéCollector prices | [VALIDATION_ITEMS_TASKS.md](./VALIDATION_ITEMS_TASKS.md) Phase 6 |
 

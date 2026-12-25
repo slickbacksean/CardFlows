@@ -85,7 +85,7 @@ Follow: [WIREFRAMES.md](./WIREFRAMES.md) tab bar.
 
 Follow: [WIREFRAMES.md](./WIREFRAMES.md) §1 header.
 
-- Shared header: `CardFlow` wordmark, `USD`, bell (no-op), avatar → Settings.
+- Shared header: `PokeSniper` wordmark, `USD`, bell (no-op), avatar → Settings.
 - Touch: new component e.g. `apps/mobile/components/ui/app-header.tsx`. Use it on Home and Collection.
 
 **Done when:** Home and Collection share one header. Bell does not invent alerts.

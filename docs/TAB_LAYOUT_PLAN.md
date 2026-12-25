@@ -18,7 +18,7 @@ Reference apps are **structure and job-to-be-done only**. PokeSniper does not co
 |-----|--------|----------------|
 | **HoloDex** | Header (wordmark + USD + bell + avatar). 2-column tiles with name + meta under art. Underlined **Purchased \| Watchlist**. Full-screen still capture: card frame, gallery left, shutter center. Confirm: your picture vs matching thumbs. Detail: hero + pills. | Live continuous ID. Scan cart / batch collect. Multi-TCG. AI grade score. Live market as truth. Profit / P&L. Paywall. |
 | **Collectr** | Collection as the home. Search-in-collection. Scan/add from the collection surface. Cost basis on owned copies. Clear empty states with one primary add action. | Live portfolio value / Performance tab. Profit & loss. Marketplace buy/sell. Social feed. Multi-portfolio / multi-TCG. Graded vs raw price charts as truth. CSV as a paid export. Instant add without Confirm. |
-| **TCG Grading** | Four inspection pillars (centering, corners, edges, surface) as a **layout**. Front + back photo slots. “Is this worth sending?” as the Prepare job. | PDF certificates / QR certs. Leaderboards and streaks. Multi-TCG. CardFlow-as-grader / official cert. |
+| **TCG Grading** | Four inspection pillars (centering, corners, edges, surface) as a **layout**. Front + back photo slots. “Is this worth sending?” as the Prepare job. | PDF certificates / QR certs. Leaderboards and streaks. Multi-TCG. PokeSniper-as-grader / official cert. |
 | **[casecomp](https://github.com/Pyronewbic/casecomp)** | **Pipeline only** for the photo estimate: detect the card, straighten, crop corners, eight subgrades (centering / corners / edges / surface × front / back), weighted overall. Static typical fee table as a label, not a live schedule. | Do **not** copy source. No magi / Yahoo / SNKRDUNK scrape. No eBay HTML. No drop-queue extension. No Commons Clause code in `apps/` or `packages/`. No `api.casecomp.xyz`. |
 | **[PokeTrace](https://poketrace.com/)** | **Later.** Licensed slab market **estimates** (PSA / BGS / CGC / TAG) for Prepare. USD. Fail soft. Server-only key. Shared DTO lives in `packages/shared/src/slab-pricing.ts`. | Not in the app now. Raw TCGPlayer/Cardmarket (PokéCollector already owns that). Listing drafts. Overlay. “This is what it will sell for.” |
 | **PSA** | Submission as a **pipeline** (prepare → sent → at grader → returned). User-typed order / cert fields. Status the user sets. Cert number as an identifier they own. | Live PSA account, order API, or pop report. Grade-reveal animation. eBay consign / vault. Scan-label verification as a live network call. Official grader branding as if PokeSniper were PSA. |
@@ -196,7 +196,7 @@ Do **not** use “Scan a still photo” or “Overlay is not live ID.” Overlay
 - `ON` in the URL bar means the embedded live page is loaded. Scanner ON (separate control) means in-stream YOLO + identity is running — not a screenshot, not CardSight.
 - Overlay never writes inventory. Watchlist / Purchased still happen after Confirm on Detail.
 
-**Do not:** Live video identification. Brickify/PSA 9/10 (or any live comps) as truth. Auto-bid, bid interception, or CardFlow-drawn Custom/Bid bars. Scraping chat or lot titles into inventory. Login/session automation. A third marketplace. Recreating Whatnot/eBay chat or checkout in PokeSniper UI.
+**Do not:** Live video identification. Brickify/PSA 9/10 (or any live comps) as truth. Auto-bid, bid interception, or PokeSniper-drawn Custom/Bid bars. Scraping chat or lot titles into inventory. Login/session automation. A third marketplace. Recreating Whatnot/eBay chat or checkout in PokeSniper UI.
 
 ---
 
@@ -211,7 +211,7 @@ Do **not** use “Scan a still photo” or “Overlay is not live ID.” Overlay
 ### Layout
 
 1. Title: `Shop`.
-2. One-line constraint: `CardFlow does not open a marketplace or publish listings.`
+2. One-line constraint: `PokeSniper does not open a marketplace or publish listings.`
 3. **Three job rows** (list, not grid):
 
 | Row | Label | Meta | Tap |
@@ -261,8 +261,8 @@ Pick a **purchased** copy (search + 1-column rows: art thumb, name, `#`, all-in)
 2. Front / back photo slots. **Required for a photo estimate.** User may still Move to Submitted without photos (no estimate). Prefer the Capture still for front when `image_storage_ref` exists; back is a second still. No livestream screenshot. No `expo-camera` live identify.
 3. **Photo estimate** (server `CardGradingProvider`). Rough grade if this copy is submitted — not a cert:
    - Overall (one decimal, e.g. `8` / `8.5`) plus confidence (High / Medium / Low).
-   - Eight subgrades: centering / corners / edges / surface × front / back. When L/R (and optional T/B) ratios are measured, centering is scored from a CardFlow-owned PSA-style table (`55/45` → 10). Unmeasured stays null — never invent an 8. Corners / edges / surface may be capped from defect counts later; mock uses a fixture.
-   - Overall formula (casecomp approach, CardFlow-owned math): `(frontAvg × 0.60) + (backAvg × 0.40)`, capped at `lowestSubgrade + 1`. Round `<0.25` down, `0.25–0.74` to `.5`, `≥0.75` up. Missing back → front-only, confidence capped at Medium.
+   - Eight subgrades: centering / corners / edges / surface × front / back. When L/R (and optional T/B) ratios are measured, centering is scored from a PokeSniper-owned PSA-style table (`55/45` → 10). Unmeasured stays null — never invent an 8. Corners / edges / surface may be capped from defect counts later; mock uses a fixture.
+   - Overall formula (casecomp approach, PokeSniper-owned math): `(frontAvg × 0.60) + (backAvg × 0.40)`, capped at `lowestSubgrade + 1`. Round `<0.25` down, `0.25–0.74` to `.5`, `≥0.75` up. Missing back → front-only, confidence capped at Medium.
    - Flag off / no photos / model fail: `No photo estimate yet.` plus Search-not-applicable. Do not invent a score.
    - User may **override** the four pillars with the listing-disclosure chips. Override does not rewrite the model scores; it is the user's self-assess for disclosure.
 4. User condition chips: NM LP MP HP DMG. These stay **user-owned** listing/inventory condition. The photo estimate must **not** auto-fill `condition` or listing title.

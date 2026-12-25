@@ -13,6 +13,7 @@ export {
   forbiddenAboutClaim,
   forbiddenAboutVendorSecret,
 } from "./about";
+export { NON_AFFILIATION_DISCLAIMER } from "./legal-copy";
 export { computeAllInCost } from "./all-in-cost";
 export {
   EBAY_LISTING_CSV_HEADER,
