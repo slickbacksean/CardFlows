@@ -1,6 +1,8 @@
+import { NON_AFFILIATION_DISCLAIMER } from "./legal-copy";
+
 /** WIREFRAMES.md §10b. Product About copy — no extra guarantees. */
 export const ABOUT_PARAGRAPHS = [
-  "PokeSniper isn't affiliated with or endorsed by Nintendo, The Pokémon Company, or Game Freak.",
+  NON_AFFILIATION_DISCLAIMER,
   "Catalog is TCGdex (via PokéCollector for collection and prices). Capture identify is YOLO OBB + pHash on a still. Livestream is YOLO + card-identity on live video. Grading Prepare may show a photo estimate, not a cert. No marketplace publish.",
   "Catalog images: TCGdex assets (display only). Capture approach: Pokemon-TCGP-Card-Scanner (pipeline only).",
   "PokéCollector AGPL source: https://github.com/Git-Romer/pokecollector",
@@ -26,7 +28,7 @@ export const ABOUT_TCGDEX_ATTRIBUTION: string | null = null;
 export const ABOUT_MAX_BODY_PARAGRAPHS = 5;
 
 /** Frame copy plus a one-liner; a pasted MIT license body exceeds this. */
-export const ABOUT_MAX_CHARS = 700;
+export const ABOUT_MAX_CHARS = 900;
 
 const ABOUT_FORBIDDEN_PATTERNS = [
   { id: "verified_authentic", pattern: /verified authentic/i },

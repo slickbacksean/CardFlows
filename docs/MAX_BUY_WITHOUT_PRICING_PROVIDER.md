@@ -256,7 +256,7 @@ When a provider is chosen:
 1. Scan → Confirm → **user-entered reference** → Max Buy → Purchased → inventory save  
 2. Purchased save with **no reference** → Max Buy null → all-in cost recorded  
 3. Watchlist with **target Max Buy** as a manual reminder  
-4. User understands Max Buy is **their math**, not a CardFlow/vendor price  
+4. User understands Max Buy is **their math**, not a PokeSniper/vendor price  
 
 Success criteria (`MVP_SUCCESS_METRICS.md` assumptions):
 - Users can complete the loop without a live pricing feed  

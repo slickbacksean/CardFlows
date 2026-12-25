@@ -16,6 +16,7 @@ import {
   forbiddenAboutClaim,
   forbiddenAboutVendorSecret,
 } from "./about";
+import { NON_AFFILIATION_DISCLAIMER } from "./legal-copy";
 import {
   forbiddenSettingsLiveVendorConfig,
   settingsVisibleCopy,
@@ -30,7 +31,7 @@ function readAboutScreen(): string {
 describe("About copy (WIREFRAMES.md §10b)", () => {
   it("matches WIREFRAMES.md §10b without extra guarantees", () => {
     expect(ABOUT_PARAGRAPHS).toEqual([
-      "PokeSniper isn't affiliated with or endorsed by Nintendo, The Pokémon Company, or Game Freak.",
+      NON_AFFILIATION_DISCLAIMER,
       "Catalog is TCGdex (via PokéCollector for collection and prices). Capture identify is YOLO OBB + pHash on a still. Livestream is YOLO + card-identity on live video. Grading Prepare may show a photo estimate, not a cert. No marketplace publish.",
       "Catalog images: TCGdex assets (display only). Capture approach: Pokemon-TCGP-Card-Scanner (pipeline only).",
       "PokéCollector AGPL source: https://github.com/Git-Romer/pokecollector",
@@ -41,7 +42,9 @@ describe("About copy (WIREFRAMES.md §10b)", () => {
     );
     expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/Nintendo/);
     expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/Pokémon Company/);
-    expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/Game Freak/);
+    expect(ABOUT_PARAGRAPHS[0]).toBe(NON_AFFILIATION_DISCLAIMER);
+    expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/GAME FREAK Inc\./);
+    expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/Creatures Inc\./);
     expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/TCGdex/);
     expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/PokéCollector/);
     expect(ABOUT_PARAGRAPHS.join(" ")).toMatch(/YOLO OBB \+ pHash/);

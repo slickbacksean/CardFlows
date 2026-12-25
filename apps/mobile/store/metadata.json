@@ -2,12 +2,12 @@
   "apple": {
     "name": "PokeSniper",
     "subtitle": "Scan cards. Track value.",
-    "description": "PokeSniper helps Pokémon card resellers scan English singles, confirm the print, and see a Max Buy from their own rules.\n\nMax Buy is your rule, not a market price. Spreads are estimates and show their price source and time. PokeSniper does not promise a profit."
+    "description": "PokeSniper helps Pokémon card resellers scan English singles, confirm the print, and see a Max Buy from their own rules.\n\nMax Buy is your rule, not a market price. Spreads are estimates and show their price source and time. PokeSniper does not promise a profit.\n\nPokeSniper is an independent tool for trading-card collectors and resellers. It is not affiliated with, endorsed, sponsored, or approved by Nintendo, The Pokémon Company, Creatures Inc., or GAME FREAK Inc. Pokémon and related names and imagery are trademarks of their respective owners."
   },
   "google": {
     "title": "PokeSniper",
     "shortDescription": "Scan cards and track value.",
-    "fullDescription": "PokeSniper helps Pokémon card resellers scan English singles, confirm the print, and see a Max Buy from their own rules.\n\nMax Buy is your rule, not a market price. Spreads are estimates. PokeSniper does not promise a profit."
+    "fullDescription": "PokeSniper helps Pokémon card resellers scan English singles, confirm the print, and see a Max Buy from their own rules.\n\nMax Buy is your rule, not a market price. Spreads are estimates. PokeSniper does not promise a profit.\n\nPokeSniper is an independent tool for trading-card collectors and resellers. It is not affiliated with, endorsed, sponsored, or approved by Nintendo, The Pokémon Company, Creatures Inc., or GAME FREAK Inc. Pokémon and related names and imagery are trademarks of their respective owners."
   },
-  "notes": "Store listing must not promise grading while the feature is off. Max Buy disclaimer must match PREGRADE_COPY. Never name a model or a grading company in this file. Slab price comparisons in the app may name companies; store listing copy may not."
+  "notes": "Store listing must not promise grading while the feature is off. Max Buy disclaimer must match PREGRADE_COPY. Never name a model or a grading company in this file. Slab price comparisons in the app may name companies; store listing copy may not. Title, subtitle, and short description must not include Pokémon or other third-party trademarks. Long description may mention Pokémon factually and must include the non-affiliation disclaimer."
 }
