@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import { eq, and, sql, desc, isNull, isNotNull, lt, gte, inArray } from "drizzle-orm";
 import type { SqliteStorePort } from "../sqlite-store";
-import { requireAdminRole } from "../admin-auth";
+import { requireAdminRole, logAdminAction } from "../admin-auth";
 import { validateUsername, validateCommentText, filterText } from "../text-filter";
 import {
   userAccounts,
@@ -1063,7 +1063,7 @@ export async function listReports(c: Context, store: SqliteStorePort): Promise<R
 /**
  * Admin: resolve a moderation report with action.
  * POST /v1/community/admin/reports/:reportId/resolve
- * Body: { action: "remove" | "warn" | "suspend" | "ban" | "dismiss", notifyUser?: boolean }
+ * Body: { action: "remove" | "warn" | "suspend" | "ban" | "dismiss", notes?: string, notifyUser?: boolean }
  */
 export async function resolveReport(c: Context, store: SqliteStorePort): Promise<Response> {
   const auth = await requireAdminRole(c, store);
@@ -1073,22 +1073,12 @@ export async function resolveReport(c: Context, store: SqliteStorePort): Promise
     return c.json({ error: "Report ID required" }, 400);
   }
 
-  const { action } = await c.req.json();
+  const { action, notes } = await c.req.json();
 
   if (!["remove", "warn", "suspend", "ban", "dismiss"].includes(action)) {
     return c.json({ error: "Invalid action" }, 400);
   }
 
-  // Resolve the report
-  await store.db
-    .update(contentReports)
-    .set({
-      resolvedAt: new Date().toISOString(),
-      resolution: action,
-    })
-    .where(eq(contentReports.reportId, reportId));
-
-  // Get the report to find target
   const report = await store.db
     .select()
     .from(contentReports)
@@ -1099,7 +1089,14 @@ export async function resolveReport(c: Context, store: SqliteStorePort): Promise
     return c.json({ error: "Report not found" }, 404);
   }
 
-  // Apply action
+  await store.db
+    .update(contentReports)
+    .set({
+      resolvedAt: new Date().toISOString(),
+      resolution: action,
+    })
+    .where(eq(contentReports.reportId, reportId));
+
   if (action === "remove") {
     if (report.targetType === "post") {
       await store.db
@@ -1114,7 +1111,16 @@ export async function resolveReport(c: Context, store: SqliteStorePort): Promise
     }
   }
 
-  // TODO: If notifyUser, send in-app notice to author
+  await logAdminAction(store, {
+    adminUserId: auth.userId,
+    actionType: "report_resolve",
+    targetType: "report",
+    targetId: reportId,
+    details: {
+      resolution: action,
+      ...(typeof notes === "string" && notes.length > 0 ? { notes } : {}),
+    },
+  });
 
   return c.json({ success: true });
 }
